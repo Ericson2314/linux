@@ -81,6 +81,12 @@ struct uts_namespace *copy_utsname(u64 flags,
 {
 	struct uts_namespace *new_ns;
 
+	/*
+	 * The caller is not in any UTS namespace. That absence is
+	 * trivially both cloned and shared, so CLONE_NEWUTS is ignored.
+	 */
+	if (unlikely(!old_ns))
+		return NULL;
 	get_uts_ns(old_ns);
 
 	if (!(flags & CLONE_NEWUTS))
