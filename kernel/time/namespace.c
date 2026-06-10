@@ -134,6 +134,13 @@ fail:
 struct time_namespace *copy_time_ns(u64 flags,
 	struct user_namespace *user_ns, struct time_namespace *old_ns)
 {
+	/*
+	 * The caller is not in any time namespace. That absence is
+	 * trivially both cloned and shared, so CLONE_NEWTIME is ignored.
+	 */
+	if (unlikely(!old_ns))
+		return NULL;
+
 	if (!(flags & CLONE_NEWTIME))
 		return get_time_ns(old_ns);
 
@@ -164,6 +171,9 @@ static struct ns_common *timens_get(struct task_struct *task)
 		return NULL;
 
 	ns = nsproxy->time_ns;
+	/* A task with no time namespace has no /proc/PID/ns/time. */
+	if (!ns)
+		return NULL;
 	get_time_ns(ns);
 	return &ns->ns;
 }
@@ -179,6 +189,9 @@ static struct ns_common *timens_for_children_get(struct task_struct *task)
 		return NULL;
 
 	ns = nsproxy->time_ns_for_children;
+	/* A task with no time namespace has no /proc/PID/ns/time_for_children. */
+	if (!ns)
+		return NULL;
 	get_time_ns(ns);
 	return &ns->ns;
 }
