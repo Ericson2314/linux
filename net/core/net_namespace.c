@@ -561,6 +561,13 @@ struct net *copy_net_ns(u64 flags,
 	struct net *net;
 	int rv;
 
+	/*
+	 * The caller is not in any network namespace. That absence is
+	 * trivially both cloned and shared, so CLONE_NEWNET is ignored.
+	 */
+	if (unlikely(!old_net))
+		return NULL;
+
 	if (!(flags & CLONE_NEWNET))
 		return get_net(old_net);
 
