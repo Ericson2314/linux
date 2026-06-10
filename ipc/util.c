@@ -921,6 +921,10 @@ static int sysvipc_proc_open(struct inode *inode, struct file *file)
 	struct seq_file *m = file->private_data;
 	struct ipc_proc_iter *iter = m->private;
 
+	/* A task with no IPC namespace has no /proc/sysvipc data. */
+	if (!current->nsproxy->ipc_ns)
+		return -ENOENT;
+
 	iter->iface = pde_data(inode);
 	iter->ns    = get_ipc_ns(current->nsproxy->ipc_ns);
 	iter->pid_ns = get_pid_ns(task_active_pid_ns(current));

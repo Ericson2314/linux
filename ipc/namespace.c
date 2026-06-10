@@ -111,6 +111,12 @@ fail:
 struct ipc_namespace *copy_ipcs(u64 flags,
 	struct user_namespace *user_ns, struct ipc_namespace *ns)
 {
+	/*
+	 * The caller is not in any IPC namespace. That absence is
+	 * trivially both cloned and shared, so CLONE_NEWIPC is ignored.
+	 */
+	if (unlikely(!ns))
+		return NULL;
 	if (!(flags & CLONE_NEWIPC))
 		return get_ipc_ns(ns);
 	return create_ipc_ns(user_ns, ns);
