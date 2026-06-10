@@ -53,6 +53,13 @@ struct cgroup_namespace *copy_cgroup_ns(u64 flags,
 	struct ucounts *ucounts;
 	struct css_set *cset;
 
+	/*
+	 * The caller is not in any cgroup namespace. That absence is
+	 * trivially both cloned and shared, so CLONE_NEWCGROUP is ignored.
+	 */
+	if (unlikely(!old_ns))
+		return NULL;
+
 	if (!(flags & CLONE_NEWCGROUP)) {
 		get_cgroup_ns(old_ns);
 		return old_ns;
