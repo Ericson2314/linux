@@ -894,6 +894,14 @@ bool __is_local_mountpoint(const struct dentry *dentry)
 	struct mnt_namespace *ns = current->nsproxy->mnt_ns;
 	struct mount *mnt, *n;
 
+	/*
+	 * Without a mount namespace every mountpoint counts as local, so a
+	 * task holding an inherited dirfd gets -EBUSY rather than detaching
+	 * mounts from rmdir/unlink/rename on a mountpoint.
+	 */
+	if (!ns)
+		return true;
+
 	guard(namespace_shared)();
 
 	rbtree_postorder_for_each_entry_safe(mnt, n, &ns->mounts, mnt_node)
@@ -2193,10 +2201,14 @@ void __detach_mounts(struct dentry *dentry)
 
 /*
  * Is the caller allowed to modify his namespace?
+ *
+ * Tasks in a "null" mount namespace (nsproxy->mnt_ns == NULL) have no
+ * mount tree and may never modify mount state, no matter how privileged.
  */
 bool may_mount(void)
 {
-	return ns_capable(current->nsproxy->mnt_ns->user_ns, CAP_SYS_ADMIN);
+	return current->nsproxy->mnt_ns &&
+	       ns_capable(current->nsproxy->mnt_ns->user_ns, CAP_SYS_ADMIN);
 }
 
 static void warn_mandlock(void)
@@ -3518,7 +3530,8 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 	 * The new mount namespace will be owned by it.
 	 */
 	if ((flags & OPEN_TREE_NAMESPACE) &&
-	    !ns_capable(current_user_ns(), CAP_SYS_ADMIN))
+	    (!current->nsproxy->mnt_ns ||
+	     !ns_capable(current_user_ns(), CAP_SYS_ADMIN)))
 		return ERR_PTR(-EPERM);
 
 	if ((flags & OPEN_TREE_CLONE) && !may_mount())
@@ -4594,6 +4607,13 @@ struct mnt_namespace *copy_mnt_ns(u64 flags, struct mnt_namespace *ns,
 	struct mount *new;
 	int copy_flags;
 
+	/*
+	 * The caller is not in any mount namespace. That absence is
+	 * trivially both cloned and shared, so CLONE_NEWNS is ignored.
+	 */
+	if (unlikely(!ns))
+		return NULL;
+
 	if (likely(!(flags & CLONE_NEWNS))) {
 		get_mnt_ns(ns);
 		return ns;
@@ -4806,6 +4826,14 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 
 	if ((flags & ~(FSMOUNT_CLOEXEC | FSMOUNT_NAMESPACE)) != 0)
 		return -EINVAL;
+
+	/*
+	 * Tasks without a mount namespace can't create mounts, not even
+	 * in a new mount namespace; the fscontext fd may have been
+	 * inherited from a more privileged ancestor.
+	 */
+	if (!current->nsproxy->mnt_ns)
+		return -EPERM;
 
 	if ((flags & FSMOUNT_NAMESPACE) &&
 	    !ns_capable(current_user_ns(), CAP_SYS_ADMIN))
@@ -5291,6 +5319,13 @@ static int do_mount_setattr(const struct path *path, struct mount_kattr *kattr)
 {
 	struct mount *mnt = real_mount(path->mnt);
 	int err = 0;
+
+	/*
+	 * Tasks without a mount namespace can't change mount properties,
+	 * not even on a detached tree inherited from an ancestor.
+	 */
+	if (!current->nsproxy->mnt_ns)
+		return -EPERM;
 
 	if (!path_mounted(path))
 		return -EINVAL;
@@ -6340,6 +6375,8 @@ static struct mnt_namespace *grab_requested_mnt_ns(const struct mnt_id_req *kreq
 		refcount_inc(&mnt_ns->passive);
 	} else {
 		mnt_ns = current->nsproxy->mnt_ns;
+		if (!mnt_ns)
+			return ERR_PTR(-ENOENT);
 		refcount_inc(&mnt_ns->passive);
 	}
 
@@ -6764,6 +6801,13 @@ bool current_chrooted(void)
 	struct path fs_root __free(path_put) = {};
 	struct mount *root;
 
+	/*
+	 * Without a mount namespace there is no namespace root to compare
+	 * against; fail closed and treat the task as chrooted.
+	 */
+	if (!current->nsproxy->mnt_ns)
+		return true;
+
 	get_fs_root(current->fs, &fs_root);
 
 	/* Find the namespace root */
@@ -6891,7 +6935,7 @@ static struct ns_common *mntns_get(struct task_struct *task)
 
 	task_lock(task);
 	nsproxy = task->nsproxy;
-	if (nsproxy) {
+	if (nsproxy && nsproxy->mnt_ns) {
 		ns = &nsproxy->mnt_ns->ns;
 		get_mnt_ns(to_mnt_ns(ns));
 	}
