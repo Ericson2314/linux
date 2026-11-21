@@ -38,6 +38,7 @@ TARGETS += filesystems/configfs
 TARGETS += filesystems/epoll
 TARGETS += filesystems/eventfd
 TARGETS += filesystems/failfs
+TARGETS += filesystems/null_mntns
 TARGETS += filesystems/fat
 TARGETS += filesystems/file_stressor
 TARGETS += filesystems/freeze
