@@ -134,6 +134,12 @@ Steps:
    embryonic processes", `pidfd_embryo_test`.
    Tree-wide: the `->get_unmapped_area` file operations (about 30) take
    the target too.
+   Per-arch ABI details below arch_get_unmapped_area() (TASK_SIZE,
+   TASK_UNMAPPED_BASE, DEFAULT_MAP_WINDOW, compat checks) are converted
+   to the target task on x86 only so far; elsewhere they still read
+   current, so `LOAD` must refuse an ABI different from the caller's on
+   those architectures until each is converted (arm64, powerpc, mips,
+   loongarch, sparc64 depend on it; the rest have a constant TASK_SIZE).
 5. `binfmt_misc` and `open_exec`: look up the instance from the bprm's
    credentials, resolve interpreters against an explicit `fs_struct`, and
    install the execfd into a given files table (`replace_fd_in()`).
