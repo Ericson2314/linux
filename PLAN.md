@@ -95,15 +95,15 @@ What phase 2 adds on top of Li Chen's builder:
 - Namespaces are never shared by default.
   For types that can be "none" (mount, after phase 1), a new builder starts
   in none.
-  For the rest, the builder has no default: the spawner must opt into
-  either sharing the creator's namespace or a new one, and starting fails
-  if it chose neither.
+  For the rest, the builder has no default: each needs a configuration
+  call on the builder fd choosing either the creator's namespace or a new
+  one, and the start call fails if any is still unchosen.
   Each type moves to a "none" default once support for it lands.
   This is the forward-compatibility rule: a later "none" default only
   affects calls that used to fail, so no working caller changes behaviour.
-- PID in particular needs no "none" state for now: the spawner must choose
-  the creator's namespace or a new child one, with the child as PID 1, and
-  must choose before start.
+- PID in particular needs no "none" state for now: a configuration call
+  chooses the creator's namespace or a new child one, with the child as
+  PID 1, before the start call.
   A PID namespace for children that is "none" (no forking, as on branch
   `null-namespace`), or later pidfd-only forking, can become the default
   afterwards.
