@@ -92,6 +92,9 @@ Build on Li Chen's series rather than from scratch:
 
 What phase 2 adds on top of Li Chen's builder:
 
+- Every choice is its own configuration call on the builder fd, made any
+  time before the start call; nothing is passed as flags or arguments at
+  creation.
 - Namespaces are never shared by default.
   For types that can be "none" (mount, after phase 1), a new builder starts
   in none.
