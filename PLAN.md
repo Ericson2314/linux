@@ -1,5 +1,8 @@
 # Linux plan: embryonic process spawning
 
+> **Disclaimer:** this plan was drafted by an AI assistant (Claude) working with John Ericson, not written by John himself.
+> Treat it as working notes, not as a statement of his views.
+
 The end goal is a Linux port of the embryonic-process spawn model from FreeBSD
 (`~/src/freebsd/src`, branch `better-proc-spawn`, review D58688):
 create a process that has never run and inherits nothing, configure each piece
@@ -32,6 +35,15 @@ Status: complete and tested in the VM (null_mntns 13/13, failfs 17/17); not sent
 3. `selftests/filesystems: add null mount namespace tests`.
 
 Man page: `~/src/man-pages`, branch `setns-null-ns`, one commit for `setns.2`.
+
+Links:
+
+- Branch: <https://github.com/Ericson2314/linux/tree/null-mount-namespace>
+- Commits: <https://github.com/Ericson2314/linux/compare/c44104f3642d...null-mount-namespace>
+- Discussion: "[RFC] Null Namespaces" on LKML, <https://lore.kernel.org/all/a49ce818-f38d-41b0-bbf7-80b8aad998b1@app.fastmail.com/>
+  (last message: Christian Brauner, 2026-07-24, agreeing that failfs cannot be mounted on)
+- FreeBSD counterpart: <https://reviews.freebsd.org/D58688>
+- This plan: <https://github.com/Ericson2314/linux/blob/meta/PLAN.md>
 
 ### Before sending
 
