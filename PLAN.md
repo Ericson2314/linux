@@ -169,8 +169,10 @@ forks a helper that `clone()`s the builder with new PID, mount, IPC and UTS
 namespaces, plus network for sandboxed builds and user when available, and
 then sets each up from inside.
 A FreeBSD counterpart without fork, built on the embryo API, is prototyped on
-Nix branch `freebsd-no-fork-explore` (worktree `~/src/nix/freebsd`, commit
-"Dream code: FreeBSD process spawning without fork"); it still forks for
+Nix branch `freebsd-no-fork-explore`
+(<https://github.com/NixOS/nix/tree/freebsd-no-fork-explore>, worktree
+`~/src/nix/freebsd`, commit "Dream code: FreeBSD process spawning without
+fork"); it still forks for
 builtin builders and for bringing up jail networking.
 
 Under the phase 2 rules, Nix's builder configuration would be:
