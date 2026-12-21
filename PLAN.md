@@ -29,7 +29,7 @@ A first version of phase 2 and of the Nix consumer works end to end in a
 VM.
 Nothing of it is reviewed or sent.
 
-Kernel: branch `spawn` (worktree `4`), a reviewable series on top of
+Kernel: branch `spawn-exec-split` (worktree `4`; formerly `spawn`), a reviewable series on top of
 phase 1: Li Chen's taskless-pidfd patches first, then refactors of
 existing code (cred, fs, nsproxy, seccomp, fork, exec, rlimit) so the
 builder mostly calls it, then the builder and its selftests.
@@ -73,6 +73,62 @@ Nix: branch `freebsd-no-fork-explore` (local commits, not pushed).
 Phase 3 turned out not to be needed for the Nix daemon, which is root and
 can build the detached tree itself; it is still needed for unprivileged
 spawners.
+
+## Current work: chopping up exec (`spawn-exec-split`, worktree `4`)
+
+`spawn-exec-split` replaces `spawn`: the same series rebased on master
+(2026-12-21), with refactors of exec added before the builder.
+The builder still execs in the child (a trampoline); the aim is
+FreeBSD's no-trampoline shape, where the image is loaded by the caller
+and load errors come back synchronously.
+More red than green: refactor existing exec and mm code to take the
+target explicitly instead of duplicating it.
+Refactors go before features.
+Not built since the rebase; build only when John says so.
+
+Design direction:
+
+- The embryo's ABI (64-bit, ia32, x32, arm64 compat, ...) is a
+  first-class setting chosen up front; the mm layout and vdso follow from
+  it.
+  The kernel ELF loader checks it against the image (or fills it in).
+  `binfmt_misc` resolves foreign architectures against the *child's*
+  user namespace and root, or the caller passes the interpreter fd.
+  Nix's `system` maps onto this directly.
+- Someday, ELF loading in userspace: the caller populates the child's
+  address space itself (map, protect, write, set registers).
+  So the mm is passed explicitly through the mapping core, and the
+  in-kernel loader becomes one client of those primitives (FreeBSD's
+  `vmspace_rwmem` is the counterpart).
+- When the image is chosen is open: John's original FreeBSD design fixed
+  it at embryo creation; the current FreeBSD branch loads it at
+  `pdexec(PD_NOSTART)` and starts with `pdstart`.
+  Linux leans towards `PIDFD_CONFIG_LOAD` then `PIDFD_CONFIG_START`.
+
+Steps:
+
+1. Split `begin_new_exec()` into steps that take the target task (done:
+   files, task reset, comm, `exec_mmap()`, creds), and make
+   `setup_arg_pages()` use the stack vma's mm (done).
+2. The ELF loader computes the ABI and applies it to a given task: x86
+   personality setters take a task (done); next a task-taking
+   `SET_PERSONALITY2()`, x86 first, other architectures falling back to
+   current.
+3. The mm layout (`arch_pick_mmap_layout`, `TASK_SIZE`, `mmap_base`)
+   takes the ABI from the mm, not the current thread's flags.
+4. Pass the mm explicitly through `vm_mmap`, `vm_munmap`,
+   `vm_brk_flags`, `do_mmap`, `mmap_region`, and the per-architecture
+   `arch_setup_additional_pages` (about 30), keeping the old names as
+   wrappers.
+5. `binfmt_misc` and `open_exec`: look up the instance from the bprm's
+   credentials, resolve interpreters against an explicit `fs_struct`, and
+   install the execfd into a given files table (`replace_fd_in()`).
+6. Features: `SET_ABI`, load in the caller with `LOAD`/`START`, later
+   the userspace-loading primitives.
+
+Old branches `spawn`, `spawn-builder` and `spawn-builder-onefd`
+(worktree `3`, holding the VM `.config`) go once `spawn-exec-split` is
+tested.
 
 ## Phase 1: no mount namespace (`null-mount-namespace`, worktree `1`)
 
