@@ -147,6 +147,9 @@ Steps:
      upstream to stay compatible with); one-call spawning belongs in
      userspace (`posix_spawn()`, Nix's `Embryo::exec()`).
    - Later, the userspace-loading primitives.
+   - Once pushed and tested: a man-pages branch in `~/src/linux-man-pages`
+     documenting `pidfd_open(PIDFD_EMPTY)` and `pidfd_config()`, like
+     `setns-null-ns`; John reviews those.
 
 Tested in QEMU (2026-12-21) with no regressions against the old `spawn`,
 including the exec and `binfmt_misc` selftests and an i686 exec.
