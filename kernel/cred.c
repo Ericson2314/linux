@@ -177,10 +177,14 @@ error:
  *
  * Call commit_creds() or abort_creds() to clean up.
  */
-struct cred *prepare_creds(void)
+/**
+ * prepare_creds_from - Prepare a modifiable copy of a set of credentials
+ * @old: The credentials to copy, which need not be current's
+ *
+ * As prepare_creds(), but copying @old rather than current's credentials.
+ */
+struct cred *prepare_creds_from(const struct cred *old)
 {
-	struct task_struct *task = current;
-	const struct cred *old;
 	struct cred *new;
 
 	new = kmem_cache_alloc(cred_jar, GFP_KERNEL);
@@ -189,7 +193,6 @@ struct cred *prepare_creds(void)
 
 	kdebug("prepare_creds() alloc %p", new);
 
-	old = task->cred;
 	memcpy(new, old, sizeof(struct cred));
 
 	new->non_rcu = 0;
@@ -221,6 +224,11 @@ struct cred *prepare_creds(void)
 error:
 	abort_creds(new);
 	return NULL;
+}
+
+struct cred *prepare_creds(void)
+{
+	return prepare_creds_from(current->cred);
 }
 EXPORT_SYMBOL(prepare_creds);
 
