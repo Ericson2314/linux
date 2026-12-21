@@ -4,6 +4,9 @@
 
 #include <uapi/linux/seccomp.h>
 #include <linux/seccomp_types.h>
+#include <linux/err.h>
+
+struct seccomp_filter;
 
 #define SECCOMP_FILTER_FLAG_MASK	(SECCOMP_FILTER_FLAG_TSYNC | \
 					 SECCOMP_FILTER_FLAG_LOG | \
@@ -76,7 +79,14 @@ static inline int seccomp_mode(struct seccomp *s)
 #ifdef CONFIG_SECCOMP_FILTER
 extern void seccomp_filter_release(struct task_struct *tsk);
 extern void get_seccomp_filter(struct task_struct *tsk);
+struct seccomp_filter *
+seccomp_prepare_user_filter(const char __user *user_filter, bool check);
 #else  /* CONFIG_SECCOMP_FILTER */
+static inline struct seccomp_filter *
+seccomp_prepare_user_filter(const char __user *user_filter, bool check)
+{
+	return ERR_PTR(-EINVAL);
+}
 static inline void seccomp_filter_release(struct task_struct *tsk)
 {
 	return;

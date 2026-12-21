@@ -665,10 +665,12 @@ static inline void seccomp_sync_threads(unsigned long flags)
 /**
  * seccomp_prepare_filter: Prepares a seccomp filter for use.
  * @fprog: BPF program to install
+ * @check: whether current must be allowed to install it
  *
  * Returns filter on success or an ERR_PTR on failure.
  */
-static struct seccomp_filter *seccomp_prepare_filter(struct sock_fprog *fprog)
+static struct seccomp_filter *seccomp_prepare_filter(struct sock_fprog *fprog,
+						     bool check)
 {
 	struct seccomp_filter *sfilter;
 	int ret;
@@ -690,8 +692,9 @@ static struct seccomp_filter *seccomp_prepare_filter(struct sock_fprog *fprog)
 	 * This avoids scenarios where unprivileged tasks can affect the
 	 * behavior of privileged children.
 	 */
-	if (!task_no_new_privs(current) &&
-			!ns_capable_noaudit(current_user_ns(), CAP_SYS_ADMIN))
+	if (check &&
+	    !task_no_new_privs(current) &&
+	    !ns_capable_noaudit(current_user_ns(), CAP_SYS_ADMIN))
 		return ERR_PTR(-EACCES);
 
 	/* Allocate a new seccomp_filter */
@@ -717,11 +720,13 @@ static struct seccomp_filter *seccomp_prepare_filter(struct sock_fprog *fprog)
 /**
  * seccomp_prepare_user_filter - prepares a user-supplied sock_fprog
  * @user_filter: pointer to the user data containing a sock_fprog.
+ * @check: whether current must be allowed to install it; otherwise the
+ *	caller has checked that whoever will install it may
  *
- * Returns 0 on success and non-zero otherwise.
+ * Returns the filter on success or an ERR_PTR on failure.
  */
-static struct seccomp_filter *
-seccomp_prepare_user_filter(const char __user *user_filter)
+struct seccomp_filter *
+seccomp_prepare_user_filter(const char __user *user_filter, bool check)
 {
 	struct sock_fprog fprog;
 	struct seccomp_filter *filter = ERR_PTR(-EFAULT);
@@ -737,7 +742,7 @@ seccomp_prepare_user_filter(const char __user *user_filter)
 #endif
 	if (copy_from_user(&fprog, user_filter, sizeof(fprog)))
 		goto out;
-	filter = seccomp_prepare_filter(&fprog);
+	filter = seccomp_prepare_filter(&fprog, check);
 out:
 	return filter;
 }
@@ -1963,10 +1968,34 @@ static bool has_duplicate_listener(struct seccomp_filter *new_child)
  *
  * Returns 0 on success or -EINVAL on failure.
  */
+/*
+ * Install a prepared filter on current, with sighand->siglock held. On
+ * failure, the filter is left to the caller.
+ */
+static long seccomp_install_filter_locked(unsigned int flags,
+					  struct seccomp_filter *filter)
+{
+	long ret;
+
+	assert_spin_locked(&current->sighand->siglock);
+
+	if (!seccomp_may_assign_mode(SECCOMP_MODE_FILTER))
+		return -EINVAL;
+
+	if (has_duplicate_listener(filter))
+		return -EBUSY;
+
+	ret = seccomp_attach_filter(flags, filter);
+	if (ret)
+		return ret;
+
+	seccomp_assign_mode(current, SECCOMP_MODE_FILTER, flags);
+	return 0;
+}
+
 static long seccomp_set_mode_filter(unsigned int flags,
 				    const char __user *filter)
 {
-	const unsigned long seccomp_mode = SECCOMP_MODE_FILTER;
 	struct seccomp_filter *prepared = NULL;
 	long ret = -EINVAL;
 	int listener = -1;
@@ -1997,7 +2026,7 @@ static long seccomp_set_mode_filter(unsigned int flags,
 		return -EINVAL;
 
 	/* Prepare the new filter before holding any locks. */
-	prepared = seccomp_prepare_user_filter(filter);
+	prepared = seccomp_prepare_user_filter(filter, true);
 	if (IS_ERR(prepared))
 		return PTR_ERR(prepared);
 
@@ -2025,23 +2054,10 @@ static long seccomp_set_mode_filter(unsigned int flags,
 		goto out_put_fd;
 
 	spin_lock_irq(&current->sighand->siglock);
-
-	if (!seccomp_may_assign_mode(seccomp_mode))
-		goto out;
-
-	if (has_duplicate_listener(prepared)) {
-		ret = -EBUSY;
-		goto out;
-	}
-
-	ret = seccomp_attach_filter(flags, prepared);
-	if (ret)
-		goto out;
+	ret = seccomp_install_filter_locked(flags, prepared);
 	/* Do not free the successfully attached filter. */
-	prepared = NULL;
-
-	seccomp_assign_mode(current, seccomp_mode, flags);
-out:
+	if (!ret)
+		prepared = NULL;
 	spin_unlock_irq(&current->sighand->siglock);
 	if (flags & SECCOMP_FILTER_FLAG_TSYNC)
 		mutex_unlock(&current->signal->cred_guard_mutex);
