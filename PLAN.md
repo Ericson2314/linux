@@ -156,6 +156,14 @@ Steps:
      commit the mm to the task (`begin_new_exec`).
    Bonus: every failure (bad image, `EFAULT` on argv, `ENOMEM` while
    mapping) returns an error instead of killing the process.
+   Staging (decided 2026-12-21): loading must not change the caller before
+   the point of no return, so the new mm carries its ABI (x86: a
+   `mm->context` bit, used by the mapping code when the mm is not the
+   caller's live one), the personality bits and `PF_RANDOMIZE` are
+   computed into the bprm and applied in `begin_new_exec()`, and the load
+   runs under `override_creds(bprm->cred)`. The embryo commits the same
+   staged state at `START`. `start_thread()` on a task that is not running
+   (x86 segment/fs/gs state, shadow stack) comes with `LOAD`/`START`.
 7. Features:
    - `SET_ABI`.
    - `LOAD {dirfd, path, flags}`, then `SET_ARGV` and `SET_ENVP` in either
