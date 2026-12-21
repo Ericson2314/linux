@@ -840,11 +840,10 @@ EXPORT_SYMBOL(read_code);
  * held for writing. The replaced address space is stashed in
  * bprm->old_mm for setup_new_exec() to release outside the lock.
  */
-static int exec_mmap(struct linux_binprm *bprm)
+static int exec_mmap(struct task_struct *tsk, struct linux_binprm *bprm)
 {
 	struct task_exec_state *exec_state __free(put_task_exec_state) = NULL;
 	struct mm_struct *mm = bprm->mm;
-	struct task_struct *tsk;
 	struct mm_struct *old_mm, *active_mm;
 	int ret;
 
@@ -853,8 +852,7 @@ static int exec_mmap(struct linux_binprm *bprm)
 		return -ENOMEM;
 
 	/* Notify parent that we're no longer interested in the old VM */
-	tsk = current;
-	old_mm = current->mm;
+	old_mm = tsk->mm;
 	/* Clean up futexes and release the mm */
 	mm_exit_exec_release(tsk, old_mm);
 
@@ -1291,7 +1289,7 @@ int begin_new_exec(struct linux_binprm * bprm)
 	 * Release all of the old mmap stuff
 	 */
 	acct_arg_size(bprm, 0);
-	retval = exec_mmap(bprm);
+	retval = exec_mmap(me, bprm);
 	if (retval)
 		goto out;
 
