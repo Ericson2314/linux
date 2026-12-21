@@ -23,6 +23,54 @@ credentials and so on.
 None of the pieces is an invariant of the others.
 For example, being in no mount namespace does not imply a failfs root.
 
+## Status (2026-12-21): working prototype
+
+A first version of phase 2 and of the Nix consumer works end to end in a
+VM.
+Nothing of it is reviewed or sent.
+
+Kernel: branch `spawn-builder` (worktree `3`), WIP commits on top of
+phase 1, tested in QEMU (selftests `pidfd_builder_test` 23/23, plus
+null_mntns, failfs, clone3 and the pidfd suites).
+
+- `pidfd_open(0, PIDFD_EMPTY)` returns a builder; `pidfd_config(fd, cmd,
+  arg, size)` (syscall 473, one small versioned struct per command)
+  configures it; `PIDFD_CONFIG_RUN` creates the process and returns its
+  pidfd.
+  Only a few pieces are taken from Li Chen's series; the design differs.
+- The builder holds real kernel state (fd table, fs_struct, nsproxy,
+  cred); configuration is checked as if the new process did it to itself.
+  At run time `copy_process()` builds the task from that state with no
+  address space (`embryo`), and it only execs.
+- Defaults: no fds, root and cwd on failfs, no mount namespace, every
+  other namespace unchosen (start fails until chosen).
+- Commands: fds, root, cwd, namespaces (share/new, and an nsfs fd to set a
+  new one up from outside), ids, rlimits, setsid, no_new_privs,
+  die-with-parent, seccomp filter, personality.
+- Deviations to revisit: the builder fd and the pidfd are two fds (one
+  fd needs Li Chen's taskless pidfd pieces); new user namespaces and
+  cgroup placement are not supported yet; nothing hides the child
+  between creation and exec.
+
+Nix: branch `freebsd-no-fork-explore` (local commits, not pushed).
+
+- `nix::Embryo` is shared with the FreeBSD version: `linux::Embryo` uses
+  the builder through raw syscalls and falls back to the old code on
+  kernels without it.
+- `spawnProgram()` and unsandboxed builders use it.
+- Sandboxed builders without a user namespace, cgroups, uid ranges or
+  recursive Nix are set up entirely by the parent: the mount tree is
+  built as a detached tree (with `/proc` via `pidns=`), hostname and
+  loopback are set by a thread that enters the new namespaces, and the
+  builder is rooted in the tree, in no mount namespace.
+  The old fork path remains for the rest.
+- Remaining forks have no exec: builtin builders, `killUser()`, and the
+  namespace support probe.
+
+Phase 3 turned out not to be needed for the Nix daemon, which is root and
+can build the detached tree itself; it is still needed for unprivileged
+spawners.
+
 ## Phase 1: no mount namespace (`null-mount-namespace`, worktree `1`)
 
 Status: complete and tested in the VM (null_mntns 13/13, failfs 17/17); not sent.
