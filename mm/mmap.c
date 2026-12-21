@@ -412,7 +412,8 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 	/* Obtain the address to map to. we verify (or select) it and ensure
 	 * that it represents a valid section of the address space.
 	 */
-	addr = __get_unmapped_area(file, addr, len, pgoff, flags, vma_flags);
+	addr = __get_unmapped_area(file, mm, current, addr, len, pgoff, flags,
+				   vma_flags);
 	if (IS_ERR_VALUE(addr))
 		return addr;
 
@@ -828,10 +829,13 @@ unsigned long mm_get_unmapped_area_vmaflags(struct mm_struct *mm,
 }
 
 unsigned long
-__get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
+__get_unmapped_area(struct file *file,
+		    struct mm_struct *mm, struct task_struct *tsk,
+		    unsigned long addr, unsigned long len,
 		unsigned long pgoff, unsigned long flags, vma_flags_t vma_flags)
 {
-	unsigned long (*get_area)(struct file *, unsigned long,
+	unsigned long (*get_area)(struct file *, struct mm_struct *,
+				  struct task_struct *, unsigned long,
 				  unsigned long, unsigned long, unsigned long)
 				  = NULL;
 
@@ -840,7 +844,7 @@ __get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
 		return error;
 
 	/* Careful about overflows.. */
-	if (len > TASK_SIZE)
+	if (len > TASK_SIZE_OF(tsk))
 		return -ENOMEM;
 
 	if (file) {
@@ -859,21 +863,21 @@ __get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
 		pgoff = 0;
 
 	if (get_area) {
-		addr = get_area(file, addr, len, pgoff, flags);
+		addr = get_area(file, mm, tsk, addr, len, pgoff, flags);
 	} else if (IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE) && !file
 		   && !addr /* no hint */
 		   && IS_ALIGNED(len, PMD_SIZE)) {
 		/* Ensures that larger anonymous mappings are THP aligned. */
-		addr = thp_get_unmapped_area_vmaflags(file, addr, len,
+		addr = thp_get_unmapped_area_vmaflags(file, mm, tsk, addr, len,
 						      pgoff, flags, vma_flags);
 	} else {
-		addr = mm_get_unmapped_area_vmaflags(current->mm, current, file, addr, len,
+		addr = mm_get_unmapped_area_vmaflags(mm, tsk, file, addr, len,
 						     pgoff, flags, vma_flags);
 	}
 	if (IS_ERR_VALUE(addr))
 		return addr;
 
-	if (addr > TASK_SIZE - len)
+	if (addr > TASK_SIZE_OF(tsk) - len)
 		return -ENOMEM;
 	if (offset_in_page(addr))
 		return -EINVAL;

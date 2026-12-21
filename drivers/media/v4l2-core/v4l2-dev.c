@@ -374,6 +374,7 @@ static long v4l2_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 #define v4l2_get_unmapped_area NULL
 #else
 static unsigned long v4l2_get_unmapped_area(struct file *filp,
+					    struct mm_struct *mm, struct task_struct *tsk,
 		unsigned long addr, unsigned long len, unsigned long pgoff,
 		unsigned long flags)
 {
@@ -384,7 +385,7 @@ static unsigned long v4l2_get_unmapped_area(struct file *filp,
 		return -ENOSYS;
 	if (!video_is_registered(vdev))
 		return -ENODEV;
-	ret = vdev->fops->get_unmapped_area(filp, addr, len, pgoff, flags);
+	ret = vdev->fops->get_unmapped_area(filp, mm, tsk, addr, len, pgoff, flags);
 	if (vdev->dev_debug & V4L2_DEV_DEBUG_FOP)
 		dprintk("%s: get_unmapped_area (%d)\n",
 			video_device_node_name(vdev), ret);

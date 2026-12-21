@@ -384,6 +384,7 @@ __releases(&info->lock)
 
 #if defined(CONFIG_FB_PROVIDE_GET_FB_UNMAPPED_AREA) && !defined(CONFIG_MMU)
 static unsigned long get_fb_unmapped_area(struct file *filp,
+					  struct mm_struct *mm, struct task_struct *tsk,
 				   unsigned long addr, unsigned long len,
 				   unsigned long pgoff, unsigned long flags)
 {

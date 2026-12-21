@@ -453,6 +453,7 @@ static int cramfs_physmem_mmap(struct file *file, struct vm_area_struct *vma)
 }
 
 static unsigned long cramfs_physmem_get_unmapped_area(struct file *file,
+						      struct mm_struct *mm, struct task_struct *tsk,
 			unsigned long addr, unsigned long len,
 			unsigned long pgoff, unsigned long flags)
 {

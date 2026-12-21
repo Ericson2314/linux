@@ -233,6 +233,7 @@ drm_gem_dma_prime_import_sg_table_vmap(struct drm_device *drm,
 
 #ifndef CONFIG_MMU
 unsigned long drm_gem_dma_get_unmapped_area(struct file *filp,
+					    struct mm_struct *mm, struct task_struct *tsk,
 					    unsigned long addr,
 					    unsigned long len,
 					    unsigned long pgoff,

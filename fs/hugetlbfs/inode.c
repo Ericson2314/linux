@@ -170,7 +170,9 @@ out:
  */
 
 unsigned long
-hugetlb_get_unmapped_area(struct file *file, unsigned long addr,
+hugetlb_get_unmapped_area(struct file *file,
+			  struct mm_struct *mm, struct task_struct *tsk,
+			  unsigned long addr,
 			    unsigned long len, unsigned long pgoff,
 			    unsigned long flags)
 {
@@ -184,7 +186,7 @@ hugetlb_get_unmapped_area(struct file *file, unsigned long addr,
 	if (addr)
 		addr0 = ALIGN(addr, huge_page_size(h));
 
-	return mm_get_unmapped_area_vmaflags(current->mm, current, file, addr0, len, pgoff, flags,
+	return mm_get_unmapped_area_vmaflags(mm, tsk, file, addr0, len, pgoff, flags,
 					     EMPTY_VMA_FLAGS);
 }
 

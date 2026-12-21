@@ -1131,7 +1131,9 @@ static inline bool pte_access_permitted(pte_t pte, bool write)
 /* We provide a special get_unmapped_area for framebuffer mmaps to try and use
  * the largest alignment possible such that larget PTEs can be used.
  */
-unsigned long get_fb_unmapped_area(struct file *filp, unsigned long,
+unsigned long get_fb_unmapped_area(struct file *filp,
+				   struct mm_struct *mm, struct task_struct *tsk,
+				   unsigned long,
 				   unsigned long, unsigned long,
 				   unsigned long);
 #define HAVE_ARCH_FB_UNMAPPED_AREA

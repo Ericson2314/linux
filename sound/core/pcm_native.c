@@ -4329,6 +4329,7 @@ static int snd_pcm_hw_params_old_user(struct snd_pcm_substream *substream,
 
 #ifndef CONFIG_MMU
 static unsigned long snd_pcm_get_unmapped_area(struct file *file,
+					       struct mm_struct *mm, struct task_struct *tsk,
 					       unsigned long addr,
 					       unsigned long len,
 					       unsigned long pgoff,

@@ -24,6 +24,7 @@
 
 static int ramfs_nommu_setattr(const struct mnt_idmap *, struct dentry *, struct iattr *);
 static unsigned long ramfs_nommu_get_unmapped_area(struct file *file,
+						   struct mm_struct *mm, struct task_struct *tsk,
 						   unsigned long addr,
 						   unsigned long len,
 						   unsigned long pgoff,
@@ -203,6 +204,7 @@ static int ramfs_nommu_setattr(const struct mnt_idmap *idmap,
  *   - the pages be physically contiguous in sequence
  */
 static unsigned long ramfs_nommu_get_unmapped_area(struct file *file,
+						   struct mm_struct *mm, struct task_struct *tsk,
 					    unsigned long addr, unsigned long len,
 					    unsigned long pgoff, unsigned long flags)
 {

@@ -4485,7 +4485,8 @@ unsigned long randomize_stack_top(unsigned long stack_top);
 unsigned long randomize_page(unsigned long start, unsigned long range);
 
 unsigned long
-__get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
+__get_unmapped_area(struct file *file, struct mm_struct *mm,
+		    struct task_struct *tsk, unsigned long addr, unsigned long len,
 		    unsigned long pgoff, unsigned long flags,
 		    vma_flags_t vma_flags);
 
@@ -4493,8 +4494,8 @@ static inline unsigned long
 get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
 		  unsigned long pgoff, unsigned long flags)
 {
-	return __get_unmapped_area(file, addr, len, pgoff, flags,
-				   EMPTY_VMA_FLAGS);
+	return __get_unmapped_area(file, current->mm, current, addr, len, pgoff,
+				   flags, EMPTY_VMA_FLAGS);
 }
 
 unsigned long do_mmap(struct file *file, unsigned long addr,

@@ -388,9 +388,13 @@ static inline bool thp_disabled_by_hw(void)
 	return transparent_hugepage_flags & (1 << TRANSPARENT_HUGEPAGE_UNSUPPORTED);
 }
 
-unsigned long thp_get_unmapped_area(struct file *filp, unsigned long addr,
+unsigned long thp_get_unmapped_area(struct file *filp,
+				    struct mm_struct *mm, struct task_struct *tsk,
+				    unsigned long addr,
 		unsigned long len, unsigned long pgoff, unsigned long flags);
-unsigned long thp_get_unmapped_area_vmaflags(struct file *filp, unsigned long addr,
+unsigned long thp_get_unmapped_area_vmaflags(struct file *filp,
+					     struct mm_struct *mm, struct task_struct *tsk,
+					     unsigned long addr,
 		unsigned long len, unsigned long pgoff, unsigned long flags,
 		vma_flags_t vma_flags);
 
@@ -634,7 +638,9 @@ static inline unsigned long thp_vma_allowable_orders(struct vm_area_struct *vma,
 #define thp_get_unmapped_area	NULL
 
 static inline unsigned long
-thp_get_unmapped_area_vmaflags(struct file *filp, unsigned long addr,
+thp_get_unmapped_area_vmaflags(struct file *filp,
+			       struct mm_struct *mm, struct task_struct *tsk,
+			       unsigned long addr,
 			       unsigned long len, unsigned long pgoff,
 			       unsigned long flags, vma_flags_t vma_flags)
 {

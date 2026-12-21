@@ -1341,6 +1341,7 @@ static long mtdchar_compat_ioctl(struct file *file, unsigned int cmd,
  */
 #ifndef CONFIG_MMU
 static unsigned long mtdchar_get_unmapped_area(struct file *file,
+					       struct mm_struct *mm, struct task_struct *tsk,
 					   unsigned long addr,
 					   unsigned long len,
 					   unsigned long pgoff,

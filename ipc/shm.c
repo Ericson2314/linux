@@ -648,12 +648,13 @@ static long shm_fallocate(struct file *file, int mode, loff_t offset,
 }
 
 static unsigned long shm_get_unmapped_area(struct file *file,
+					   struct mm_struct *mm, struct task_struct *tsk,
 	unsigned long addr, unsigned long len, unsigned long pgoff,
 	unsigned long flags)
 {
 	struct shm_file_data *sfd = shm_file_data(file);
 
-	return sfd->file->f_op->get_unmapped_area(sfd->file, addr, len,
+	return sfd->file->f_op->get_unmapped_area(sfd->file, mm, tsk, addr, len,
 						pgoff, flags);
 }
 

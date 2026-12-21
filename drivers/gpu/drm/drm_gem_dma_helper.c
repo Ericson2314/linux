@@ -345,6 +345,7 @@ EXPORT_SYMBOL_GPL(drm_gem_dma_vm_ops);
  * mapping address on success or a negative error code on failure.
  */
 unsigned long drm_gem_dma_get_unmapped_area(struct file *filp,
+					    struct mm_struct *mm, struct task_struct *tsk,
 					    unsigned long addr,
 					    unsigned long len,
 					    unsigned long pgoff,

@@ -634,7 +634,9 @@ static const struct vm_operations_struct arena_vm_ops = {
 	.fault          = arena_vm_fault,
 };
 
-static unsigned long arena_get_unmapped_area(struct file *filp, unsigned long addr,
+static unsigned long arena_get_unmapped_area(struct file *filp,
+					     struct mm_struct *mm, struct task_struct *tsk,
+					     unsigned long addr,
 					     unsigned long len, unsigned long pgoff,
 					     unsigned long flags)
 {
@@ -660,7 +662,7 @@ static unsigned long arena_get_unmapped_area(struct file *filp, unsigned long ad
 	 * does no search, and the caller wants this address. Thus the range
 	 * cannot move.
 	 */
-	ret = mm_get_unmapped_area(current->mm, current, filp, addr, flags & MAP_FIXED ? len : len * 2, 0, flags);
+	ret = mm_get_unmapped_area(mm, tsk, filp, addr, flags & MAP_FIXED ? len : len * 2, 0, flags);
 	if (IS_ERR_VALUE(ret))
 		return ret;
 	if (!ret)

@@ -122,6 +122,7 @@ static int sgx_mmap(struct file *file, struct vm_area_struct *vma)
 }
 
 static unsigned long sgx_get_unmapped_area(struct file *file,
+					   struct mm_struct *mm, struct task_struct *tsk,
 					   unsigned long addr,
 					   unsigned long len,
 					   unsigned long pgoff,
@@ -133,7 +134,7 @@ static unsigned long sgx_get_unmapped_area(struct file *file,
 	if (flags & MAP_FIXED)
 		return addr;
 
-	return mm_get_unmapped_area(current->mm, current, file, addr, len, pgoff, flags);
+	return mm_get_unmapped_area(mm, tsk, file, addr, len, pgoff, flags);
 }
 
 #ifdef CONFIG_COMPAT

@@ -151,7 +151,10 @@ struct bpf_map_ops {
 	vm_fault_t (*map_mmap_fault)(struct bpf_map *map, struct vm_fault *vmf);
 	__poll_t (*map_poll)(struct bpf_map *map, struct file *filp,
 			     struct poll_table_struct *pts);
-	unsigned long (*map_get_unmapped_area)(struct file *filep, unsigned long addr,
+	unsigned long (*map_get_unmapped_area)(struct file *filep,
+					       struct mm_struct *mm,
+					       struct task_struct *tsk,
+					       unsigned long addr,
 					       unsigned long len, unsigned long pgoff,
 					       unsigned long flags);
 

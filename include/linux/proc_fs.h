@@ -107,7 +107,10 @@ struct proc_ops {
 	 * alone.
 	 */
 	int	(*proc_mmap)(struct file *, struct vm_area_struct *);
-	unsigned long (*proc_get_unmapped_area)(struct file *, unsigned long, unsigned long, unsigned long, unsigned long);
+	unsigned long (*proc_get_unmapped_area)(struct file *, struct mm_struct *,
+						struct task_struct *, unsigned long,
+						unsigned long, unsigned long,
+						unsigned long);
 	/*
 	 * For seq_file entries procfs opens the seq_file, reads and seeks
 	 * through it and frees it once the file is released. ->proc_open()
