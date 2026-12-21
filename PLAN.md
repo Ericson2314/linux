@@ -160,6 +160,14 @@ Steps:
      twice fails for now. `RUN` and `struct pidfd_config_run` go away once the steps exist (nothing is
      upstream to stay compatible with); one-call spawning belongs in
      userspace (`posix_spawn()`, Nix's `Embryo::exec()`).
+   - `DUP`: duplicate an embryo into a new embryo pidfd (`copy_process()`
+     from the embryo task: fd table, root/cwd, namespaces, creds, rlimits,
+     seccomp; after `LOAD` also a copy-on-write `dup_mmap()` of the loaded
+     image). For spawning many similar processes (one compiler, many
+     files): path lookup, binfmt resolution, ELF and `ld.so` mapping and
+     the set-uid/LSM checks happen once; each copy only sets argv/envp and
+     starts. Unlike Li Chen's rejected v1 templates, it is fork of a real
+     embryo, not a new template object.
    - Later, the userspace-loading primitives.
    - Once pushed and tested: a man-pages branch in `~/src/linux-man-pages`
      documenting `pidfd_open(PIDFD_EMPTY)` and `pidfd_config()`, like
