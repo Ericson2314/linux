@@ -122,10 +122,12 @@ Steps:
    wrappers.
    Target of the mapping core (decided 2026-12-21, option A): `(mm, task,
    compat)`. Syscalls pass `(current->mm, current, in_32bit_syscall())`;
-   exec and `LOAD` pass the new mm, the target task and its ABI. So the
-   builder creates its embryo task (unscheduled) at creation, as FreeBSD's
-   `pdrfork(RFEMBRYO)` does, and `SET_RLIMIT`, `SET_PERSONALITY` and
-   `SET_ABI` write into that task instead of shadow state.
+   exec and `LOAD` pass the new mm, the target task and its ABI. The builder
+   *is* the embryo: `pidfd_open(0, PIDFD_EMPTY)` creates the unscheduled
+   task, as FreeBSD's `pdrfork(RFEMBRYO)` does, and the fd is its pidfd
+   from the start. Configuration (`SET_RLIMIT`, `SET_PERSONALITY`,
+   `SET_ABI`, ...) changes that task directly; there is no shadow state,
+   and `START` only wakes it.
    Tree-wide: the `->get_unmapped_area` file operations (about 30) take
    the target too.
 5. `binfmt_misc` and `open_exec`: look up the instance from the bprm's
