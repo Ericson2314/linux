@@ -13,8 +13,21 @@
 # define elf_read_implies_exec(ex, have_pt_gnu_stack)	0
 #endif
 #ifndef SET_PERSONALITY
+#define TASK_SET_PERSONALITY(tsk, ex) \
+	((tsk)->personality = PER_LINUX | ((tsk)->personality & ~PER_MASK))
 #define SET_PERSONALITY(ex) \
-	set_personality(PER_LINUX | (current->personality & (~PER_MASK)))
+	TASK_SET_PERSONALITY(current, ex)
+#endif
+
+/*
+ * TASK_SET_PERSONALITY2() sets up the ABI of a task other than current, for
+ * an architecture that can do so with TASK_SET_PERSONALITY() and needs no
+ * SET_PERSONALITY2(). binfmt_elf.c falls back to SET_PERSONALITY2() on
+ * current for the others.
+ */
+#if !defined(SET_PERSONALITY2) && defined(TASK_SET_PERSONALITY)
+#define TASK_SET_PERSONALITY2(tsk, ex, state) \
+	TASK_SET_PERSONALITY(tsk, ex)
 #endif
 
 #ifndef SET_PERSONALITY2

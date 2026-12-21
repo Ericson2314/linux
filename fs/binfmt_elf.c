@@ -69,6 +69,15 @@
 
 static int load_elf_binary(struct linux_binprm *bprm);
 
+/* Architectures that cannot set up another task's ABI do it for current. */
+#ifndef TASK_SET_PERSONALITY2
+#define TASK_SET_PERSONALITY2(tsk, ex, state)		\
+do {							\
+	WARN_ON_ONCE((tsk) != current);			\
+	SET_PERSONALITY2(ex, state);			\
+} while (0)
+#endif
+
 /*
  * If we don't support core dumping, then supply a NULL so we
  * don't even try.
@@ -1021,7 +1030,7 @@ out_free_interp:
 
 	/* Do this immediately, since STACK_TOP as used in setup_arg_pages
 	   may depend on the personality.  */
-	SET_PERSONALITY2(*elf_ex, &arch_state);
+	TASK_SET_PERSONALITY2(current, *elf_ex, &arch_state);
 	if (elf_read_implies_exec(*elf_ex, executable_stack))
 		current->personality |= READ_IMPLIES_EXEC;
 

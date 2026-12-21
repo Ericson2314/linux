@@ -177,6 +177,8 @@ void task_set_personality_ia32(struct task_struct *tsk, bool x32);
 void set_personality_ia32(bool);
 #define COMPAT_SET_PERSONALITY(ex)			\
 	set_personality_ia32((ex).e_machine == EM_X86_64)
+#define COMPAT_TASK_SET_PERSONALITY(tsk, ex)		\
+	task_set_personality_ia32(tsk, (ex).e_machine == EM_X86_64)
 
 #define COMPAT_ELF_PLATFORM			("i686")
 
@@ -259,6 +261,7 @@ extern u32 elf_hwcap2;
    but that could change... */
 
 #define SET_PERSONALITY(ex) set_personality_64bit()
+#define TASK_SET_PERSONALITY(tsk, ex) task_set_personality_64bit(tsk)
 
 /*
  * An executable for which elf_read_implies_exec() returns TRUE will

@@ -110,6 +110,14 @@
 #define	SET_PERSONALITY		COMPAT_SET_PERSONALITY
 #endif
 
+#ifdef	COMPAT_TASK_SET_PERSONALITY
+#undef	TASK_SET_PERSONALITY2
+#define	TASK_SET_PERSONALITY2(tsk, ex, state) \
+	COMPAT_TASK_SET_PERSONALITY(tsk, ex)
+#elif defined(COMPAT_SET_PERSONALITY)
+#undef	TASK_SET_PERSONALITY2
+#endif
+
 #ifdef	compat_start_thread
 #define COMPAT_START_THREAD(ex, regs, new_ip, new_sp)	\
 	compat_start_thread(regs, new_ip, new_sp)
