@@ -1122,6 +1122,97 @@ static struct file *bprm_identity_file(const struct linux_binprm *bprm)
 }
 
 /*
+ * Give @me a private file table with the close-on-exec descriptors closed.
+ */
+static int exec_private_files(struct task_struct *me)
+{
+	struct files_struct *files = NULL;
+	int retval;
+
+	/* Ensure the files table is not shared. */
+	retval = unshare_fd(CLONE_FILES, &files);
+	if (retval)
+		return retval;
+	if (files)
+		switch_files_struct(me, files);
+
+	/*
+	 * We have to apply CLOEXEC before we change whether the process is
+	 * dumpable (in setup_new_exec) to avoid a race with a process in userspace
+	 * trying to access the should-be-closed file descriptors of a process
+	 * undergoing exec(2).
+	 *
+	 * This can block on filesystem ->flush() and ->release() handlers,
+	 * including waiting for FUSE daemons, so do it before exec_mmap
+	 * takes the exec_update_lock.
+	 * This must happen after the point of no return, and after unsharing
+	 * the FD table.
+	 */
+	close_cloexec_files(me->files);
+	return 0;
+}
+
+/*
+ * Reset the per-task state of @me that does not survive an exec of @bprm.
+ */
+static void exec_reset_task(struct task_struct *me, struct linux_binprm *bprm)
+{
+	me->flags &= ~(PF_RANDOMIZE | PF_FORKNOEXEC |
+					PF_NOFREEZE | PF_NO_SETAFFINITY);
+	flush_thread();
+	me->personality &= ~bprm->per_clear;
+
+	clear_syscall_work_syscall_user_dispatch(me);
+
+	if (bprm->secureexec) {
+		/* Make sure parent cannot signal privileged process. */
+		me->pdeath_signal = 0;
+
+		/*
+		 * For secureexec, reset the stack limit to sane default to
+		 * avoid bad behavior from the prior rlimits. This has to
+		 * happen before arch_pick_mmap_layout(), which examines
+		 * RLIMIT_STACK, but after the point of no return to avoid
+		 * needing to clean up the change on failure.
+		 */
+		if (bprm->rlim_stack.rlim_cur > _STK_LIM)
+			bprm->rlim_stack.rlim_cur = _STK_LIM;
+	}
+
+	me->sas_ss_sp = me->sas_ss_size = 0;
+}
+
+/*
+ * Name @me after the program @bprm runs.
+ */
+static void exec_set_comm(struct task_struct *me, struct linux_binprm *bprm)
+{
+	/*
+	 * If the original filename was empty, alloc_bprm() made up a path
+	 * that will probably not be useful to admins running ps or similar.
+	 * Let's fix it up to be something reasonable.
+	 */
+	if (bprm->comm_from_dentry) {
+		struct file *comm_file = bprm_identity_file(bprm);
+
+		/*
+		 * Hold RCU lock to keep the name from being freed behind our back.
+		 * Use acquire semantics to make sure the terminating NUL from
+		 * __d_alloc() is seen.
+		 *
+		 * Note, we're deliberately sloppy here. We don't need to care about
+		 * detecting a concurrent rename and just want a terminated name.
+		 */
+		rcu_read_lock();
+		__set_task_comm(me, smp_load_acquire(&comm_file->f_path.dentry->d_name.name),
+				true);
+		rcu_read_unlock();
+	} else {
+		__set_task_comm(me, kbasename(bprm->filename), true);
+	}
+}
+
+/*
  * Calling this is the point of no return. None of the failures will be
  * seen by userspace since either the process is already taking a fatal
  * signal (via de_thread() or coredump), or will have SEGV raised
@@ -1130,7 +1221,6 @@ static struct file *bprm_identity_file(const struct linux_binprm *bprm)
 int begin_new_exec(struct linux_binprm * bprm)
 {
 	struct task_struct *me = current;
-	struct files_struct *files = NULL;
 	int retval;
 
 	/* A pending PT_INTERP substitution this format cannot consume. */
@@ -1179,26 +1269,9 @@ int begin_new_exec(struct linux_binprm * bprm)
 	/* see the comment in check_unsafe_exec() */
 	current->fs->in_exec = 0;
 
-	/* Ensure the files table is not shared. */
-	retval = unshare_fd(CLONE_FILES, &files);
+	retval = exec_private_files(me);
 	if (retval)
 		goto out;
-	if (files)
-		switch_files_struct(me, files);
-
-	/*
-	 * We have to apply CLOEXEC before we change whether the process is
-	 * dumpable (in setup_new_exec) to avoid a race with a process in userspace
-	 * trying to access the should-be-closed file descriptors of a process
-	 * undergoing exec(2).
-	 *
-	 * This can block on filesystem ->flush() and ->release() handlers,
-	 * including waiting for FUSE daemons, so do it before exec_mmap
-	 * takes the exec_update_lock.
-	 * This must happen after the point of no return, and after unsharing
-	 * the FD table.
-	 */
-	close_cloexec_files(me->files);
 
 	/*
 	 * Must be called _before_ exec_mmap() as bprm->mm is
@@ -1235,29 +1308,7 @@ int begin_new_exec(struct linux_binprm * bprm)
 	if (retval)
 		goto out_unlock;
 
-	me->flags &= ~(PF_RANDOMIZE | PF_FORKNOEXEC |
-					PF_NOFREEZE | PF_NO_SETAFFINITY);
-	flush_thread();
-	me->personality &= ~bprm->per_clear;
-
-	clear_syscall_work_syscall_user_dispatch(me);
-
-	if (bprm->secureexec) {
-		/* Make sure parent cannot signal privileged process. */
-		me->pdeath_signal = 0;
-
-		/*
-		 * For secureexec, reset the stack limit to sane default to
-		 * avoid bad behavior from the prior rlimits. This has to
-		 * happen before arch_pick_mmap_layout(), which examines
-		 * RLIMIT_STACK, but after the point of no return to avoid
-		 * needing to clean up the change on failure.
-		 */
-		if (bprm->rlim_stack.rlim_cur > _STK_LIM)
-			bprm->rlim_stack.rlim_cur = _STK_LIM;
-	}
-
-	me->sas_ss_sp = me->sas_ss_size = 0;
+	exec_reset_task(me, bprm);
 
 	/*
 	 * Figure out dumpability. Note that this checking only of current
@@ -1273,29 +1324,7 @@ int begin_new_exec(struct linux_binprm * bprm)
 
 	perf_event_exec();
 
-	/*
-	 * If the original filename was empty, alloc_bprm() made up a path
-	 * that will probably not be useful to admins running ps or similar.
-	 * Let's fix it up to be something reasonable.
-	 */
-	if (bprm->comm_from_dentry) {
-		struct file *comm_file = bprm_identity_file(bprm);
-
-		/*
-		 * Hold RCU lock to keep the name from being freed behind our back.
-		 * Use acquire semantics to make sure the terminating NUL from
-		 * __d_alloc() is seen.
-		 *
-		 * Note, we're deliberately sloppy here. We don't need to care about
-		 * detecting a concurrent rename and just want a terminated name.
-		 */
-		rcu_read_lock();
-		__set_task_comm(me, smp_load_acquire(&comm_file->f_path.dentry->d_name.name),
-				true);
-		rcu_read_unlock();
-	} else {
-		__set_task_comm(me, kbasename(bprm->filename), true);
-	}
+	exec_set_comm(me, bprm);
 
 	/* An exec changes our domain. We are no longer part of the thread
 	   group */
