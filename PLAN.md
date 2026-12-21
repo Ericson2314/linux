@@ -145,7 +145,7 @@ Status: complete and tested in the VM (null_mntns 13/13, failfs 17/17); not sent
    makes the caller leave its own.
 3. `selftests/filesystems: add null mount namespace tests`.
 
-Man page: `~/src/man-pages`, branch `setns-null-ns`, one commit for `setns.2`.
+Man page: `~/src/linux-man-pages` (bare; worktree `master`), branch `setns-null-ns`, one commit for `setns.2`.
 
 Links:
 
