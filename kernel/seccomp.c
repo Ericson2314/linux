@@ -1993,6 +1993,31 @@ static long seccomp_install_filter_locked(unsigned int flags,
 	return 0;
 }
 
+/**
+ * seccomp_install_filter - install a prepared filter on current
+ * @filter: from seccomp_prepare_user_filter(); consumed either way
+ *
+ * For an embryonic process (fs/pidfd_embryo.c), which installs a filter its
+ * creator prepared for it before it runs anything.
+ */
+int seccomp_install_filter(struct seccomp_filter *filter)
+{
+	long ret;
+
+	spin_lock_irq(&current->sighand->siglock);
+	ret = seccomp_install_filter_locked(0, filter);
+	spin_unlock_irq(&current->sighand->siglock);
+	if (ret)
+		seccomp_filter_free(filter);
+	return ret;
+}
+
+/* Free a prepared filter that was never installed. */
+void seccomp_discard_filter(struct seccomp_filter *filter)
+{
+	seccomp_filter_free(filter);
+}
+
 static long seccomp_set_mode_filter(unsigned int flags,
 				    const char __user *filter)
 {

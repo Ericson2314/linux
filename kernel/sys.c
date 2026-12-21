@@ -3123,3 +3123,13 @@ COMPAT_SYSCALL_DEFINE1(sysinfo, struct compat_sysinfo __user *, info)
 	return 0;
 }
 #endif /* CONFIG_COMPAT */
+
+/*
+ * setrlimit() for an embryonic process (fs/pidfd_embryo.c), whose privilege
+ * the caller has checked.
+ */
+int setrlimit_embryo(struct task_struct *tsk, unsigned int resource,
+		     struct rlimit *new_rlim)
+{
+	return __do_prlimit(tsk, resource, new_rlim, NULL, false);
+}

@@ -102,6 +102,7 @@ void switch_task_namespaces(struct task_struct *tsk, struct nsproxy *new);
 int exec_task_namespaces(void);
 void deactivate_nsproxy(struct nsproxy *ns);
 void nsproxy_free(struct nsproxy *ns);
+struct nsproxy *nsproxy_alloc_empty(void);
 int nsproxy_copy_ns(struct nsproxy *new, const struct nsproxy *old,
 		    u64 type, u64 flags, struct user_namespace *user_ns,
 		    struct fs_struct *new_fs);

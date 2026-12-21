@@ -81,11 +81,20 @@ extern void seccomp_filter_release(struct task_struct *tsk);
 extern void get_seccomp_filter(struct task_struct *tsk);
 struct seccomp_filter *
 seccomp_prepare_user_filter(const char __user *user_filter, bool check);
+int seccomp_install_filter(struct seccomp_filter *filter);
+void seccomp_discard_filter(struct seccomp_filter *filter);
 #else  /* CONFIG_SECCOMP_FILTER */
 static inline struct seccomp_filter *
 seccomp_prepare_user_filter(const char __user *user_filter, bool check)
 {
 	return ERR_PTR(-EINVAL);
+}
+static inline int seccomp_install_filter(struct seccomp_filter *filter)
+{
+	return -EINVAL;
+}
+static inline void seccomp_discard_filter(struct seccomp_filter *filter)
+{
 }
 static inline void seccomp_filter_release(struct task_struct *tsk)
 {

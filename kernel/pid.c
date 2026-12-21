@@ -748,6 +748,13 @@ SYSCALL_DEFINE2(pidfd_open, pid_t, pid, unsigned int, flags)
 	int fd;
 	struct pid *p;
 
+	/* An embryonic process, to be set up with pidfd_config(). */
+	if (flags & PIDFD_EMPTY) {
+		if (pid)
+			return -EINVAL;
+		return pidfd_embryo_create(flags & ~PIDFD_EMPTY);
+	}
+
 	if (flags & ~(PIDFD_NONBLOCK | PIDFD_THREAD))
 		return -EINVAL;
 

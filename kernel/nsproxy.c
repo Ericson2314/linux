@@ -691,3 +691,12 @@ int __init nsproxy_cache_init(void)
 	nsproxy_cachep = KMEM_CACHE(nsproxy, SLAB_PANIC|SLAB_ACCOUNT);
 	return 0;
 }
+
+/*
+ * An nsproxy with every namespace unset, for an embryonic process
+ * (fs/pidfd_embryo.c) to be given one at a time with nsproxy_copy_ns().
+ */
+struct nsproxy *nsproxy_alloc_empty(void)
+{
+	return create_nsproxy();
+}
