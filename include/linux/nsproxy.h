@@ -11,6 +11,7 @@ struct uts_namespace;
 struct ipc_namespace;
 struct pid_namespace;
 struct cgroup_namespace;
+struct user_namespace;
 struct fs_struct;
 
 /*
@@ -101,6 +102,9 @@ void switch_task_namespaces(struct task_struct *tsk, struct nsproxy *new);
 int exec_task_namespaces(void);
 void deactivate_nsproxy(struct nsproxy *ns);
 void nsproxy_free(struct nsproxy *ns);
+int nsproxy_copy_ns(struct nsproxy *new, const struct nsproxy *old,
+		    u64 type, u64 flags, struct user_namespace *user_ns,
+		    struct fs_struct *new_fs);
 int unshare_nsproxy_namespaces(unsigned long, struct nsproxy **,
 	struct cred *, struct fs_struct *);
 int __init nsproxy_cache_init(void);

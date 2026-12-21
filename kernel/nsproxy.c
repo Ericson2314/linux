@@ -56,22 +56,31 @@ static inline struct nsproxy *create_nsproxy(void)
 {
 	struct nsproxy *nsproxy;
 
-	nsproxy = kmem_cache_alloc(nsproxy_cachep, GFP_KERNEL);
+	nsproxy = kmem_cache_zalloc(nsproxy_cachep, GFP_KERNEL);
 	if (nsproxy)
 		refcount_set(&nsproxy->count, 1);
 	return nsproxy;
 }
 
+/* Also frees an nsproxy whose namespaces are only partly set. */
 void nsproxy_free(struct nsproxy *ns)
 {
-	put_mnt_ns(ns->mnt_ns);
-	put_uts_ns(ns->uts_ns);
-	put_ipc_ns(ns->ipc_ns);
-	put_pid_ns(ns->pid_ns_for_children);
-	put_time_ns(ns->time_ns);
-	put_time_ns(ns->time_ns_for_children);
-	put_cgroup_ns(ns->cgroup_ns);
-	put_net(ns->net_ns);
+	if (ns->mnt_ns)
+		put_mnt_ns(ns->mnt_ns);
+	if (ns->uts_ns)
+		put_uts_ns(ns->uts_ns);
+	if (ns->ipc_ns)
+		put_ipc_ns(ns->ipc_ns);
+	if (ns->pid_ns_for_children)
+		put_pid_ns(ns->pid_ns_for_children);
+	if (ns->time_ns)
+		put_time_ns(ns->time_ns);
+	if (ns->time_ns_for_children)
+		put_time_ns(ns->time_ns_for_children);
+	if (ns->cgroup_ns)
+		put_cgroup_ns(ns->cgroup_ns);
+	if (ns->net_ns)
+		put_net(ns->net_ns);
 	kmem_cache_free(nsproxy_cachep, ns);
 }
 
@@ -80,6 +89,77 @@ void deactivate_nsproxy(struct nsproxy *ns)
 	nsproxy_ns_active_put(ns);
 	nsproxy_free(ns);
 }
+
+/**
+ * nsproxy_copy_ns - set one namespace of a new nsproxy
+ * @new: the nsproxy being built, with this namespace still unset
+ * @old: the nsproxy it is derived from
+ * @type: the namespace, as a single CLONE_NEW* flag
+ * @flags: CLONE_NEW* flags; if @type is among them, the namespace is a
+ *	new copy of @old's, as with unshare(), and otherwise @old's
+ * @user_ns: the user namespace that will own a new namespace
+ * @new_fs: for a new mount namespace, the fs_struct to move into it
+ */
+int nsproxy_copy_ns(struct nsproxy *new, const struct nsproxy *old,
+		    u64 type, u64 flags, struct user_namespace *user_ns,
+		    struct fs_struct *new_fs)
+{
+	void *ns;
+
+	switch (type) {
+	case CLONE_NEWNS:
+		ns = copy_mnt_ns(flags, old->mnt_ns, user_ns, new_fs);
+		if (IS_ERR(ns))
+			return PTR_ERR(ns);
+		new->mnt_ns = ns;
+		return 0;
+	case CLONE_NEWUTS:
+		ns = copy_utsname(flags, user_ns, old->uts_ns);
+		if (IS_ERR(ns))
+			return PTR_ERR(ns);
+		new->uts_ns = ns;
+		return 0;
+	case CLONE_NEWIPC:
+		ns = copy_ipcs(flags, user_ns, old->ipc_ns);
+		if (IS_ERR(ns))
+			return PTR_ERR(ns);
+		new->ipc_ns = ns;
+		return 0;
+	case CLONE_NEWPID:
+		ns = copy_pid_ns(flags, user_ns, old->pid_ns_for_children);
+		if (IS_ERR(ns))
+			return PTR_ERR(ns);
+		new->pid_ns_for_children = ns;
+		return 0;
+	case CLONE_NEWCGROUP:
+		ns = copy_cgroup_ns(flags, user_ns, old->cgroup_ns);
+		if (IS_ERR(ns))
+			return PTR_ERR(ns);
+		new->cgroup_ns = ns;
+		return 0;
+	case CLONE_NEWNET:
+		ns = copy_net_ns(flags, user_ns, old->net_ns);
+		if (IS_ERR(ns))
+			return PTR_ERR(ns);
+		new->net_ns = ns;
+		return 0;
+	case CLONE_NEWTIME:
+		ns = copy_time_ns(flags, user_ns, old->time_ns_for_children);
+		if (IS_ERR(ns))
+			return PTR_ERR(ns);
+		new->time_ns_for_children = ns;
+		new->time_ns = get_time_ns(old->time_ns);
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+/* The namespace types of an nsproxy, in the order they are set up. */
+static const u64 nsproxy_types[] = {
+	CLONE_NEWNS, CLONE_NEWUTS, CLONE_NEWIPC, CLONE_NEWPID,
+	CLONE_NEWCGROUP, CLONE_NEWNET, CLONE_NEWTIME,
+};
 
 /*
  * Create new nsproxy and all of its the associated namespaces.
@@ -91,76 +171,21 @@ static struct nsproxy *create_new_namespaces(u64 flags,
 	struct fs_struct *new_fs)
 {
 	struct nsproxy *new_nsp;
-	int err;
+	int i, err;
 
 	new_nsp = create_nsproxy();
 	if (!new_nsp)
 		return ERR_PTR(-ENOMEM);
 
-	new_nsp->mnt_ns = copy_mnt_ns(flags, tsk->nsproxy->mnt_ns,
-				      user_ns, new_fs);
-	if (IS_ERR(new_nsp->mnt_ns)) {
-		err = PTR_ERR(new_nsp->mnt_ns);
-		goto out_ns;
+	for (i = 0; i < ARRAY_SIZE(nsproxy_types); i++) {
+		err = nsproxy_copy_ns(new_nsp, tsk->nsproxy, nsproxy_types[i],
+				      flags, user_ns, new_fs);
+		if (err) {
+			nsproxy_free(new_nsp);
+			return ERR_PTR(err);
+		}
 	}
-
-	new_nsp->uts_ns = copy_utsname(flags, user_ns, tsk->nsproxy->uts_ns);
-	if (IS_ERR(new_nsp->uts_ns)) {
-		err = PTR_ERR(new_nsp->uts_ns);
-		goto out_uts;
-	}
-
-	new_nsp->ipc_ns = copy_ipcs(flags, user_ns, tsk->nsproxy->ipc_ns);
-	if (IS_ERR(new_nsp->ipc_ns)) {
-		err = PTR_ERR(new_nsp->ipc_ns);
-		goto out_ipc;
-	}
-
-	new_nsp->pid_ns_for_children =
-		copy_pid_ns(flags, user_ns, tsk->nsproxy->pid_ns_for_children);
-	if (IS_ERR(new_nsp->pid_ns_for_children)) {
-		err = PTR_ERR(new_nsp->pid_ns_for_children);
-		goto out_pid;
-	}
-
-	new_nsp->cgroup_ns = copy_cgroup_ns(flags, user_ns,
-					    tsk->nsproxy->cgroup_ns);
-	if (IS_ERR(new_nsp->cgroup_ns)) {
-		err = PTR_ERR(new_nsp->cgroup_ns);
-		goto out_cgroup;
-	}
-
-	new_nsp->net_ns = copy_net_ns(flags, user_ns, tsk->nsproxy->net_ns);
-	if (IS_ERR(new_nsp->net_ns)) {
-		err = PTR_ERR(new_nsp->net_ns);
-		goto out_net;
-	}
-
-	new_nsp->time_ns_for_children = copy_time_ns(flags, user_ns,
-					tsk->nsproxy->time_ns_for_children);
-	if (IS_ERR(new_nsp->time_ns_for_children)) {
-		err = PTR_ERR(new_nsp->time_ns_for_children);
-		goto out_time;
-	}
-	new_nsp->time_ns = get_time_ns(tsk->nsproxy->time_ns);
-
 	return new_nsp;
-
-out_time:
-	put_net(new_nsp->net_ns);
-out_net:
-	put_cgroup_ns(new_nsp->cgroup_ns);
-out_cgroup:
-	put_pid_ns(new_nsp->pid_ns_for_children);
-out_pid:
-	put_ipc_ns(new_nsp->ipc_ns);
-out_ipc:
-	put_uts_ns(new_nsp->uts_ns);
-out_uts:
-	put_mnt_ns(new_nsp->mnt_ns);
-out_ns:
-	kmem_cache_free(nsproxy_cachep, new_nsp);
-	return ERR_PTR(err);
 }
 
 /*
