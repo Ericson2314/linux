@@ -33,7 +33,7 @@ Kernel: branch `spawn-exec-split` (worktree `4`; formerly `spawn`), a reviewable
 phase 1: Li Chen's taskless-pidfd patches first, then refactors of
 existing code (cred, fs, nsproxy, seccomp, fork, exec, rlimit) so the
 builder mostly calls it, then the builder and its selftests.
-The first prototype is on `spawn-builder`.
+The first prototype (`spawn-builder`, 9265b063a9f5) is deleted.
 The series is tested in QEMU (selftests `pidfd_builder_test` 27/27, plus
 null_mntns, failfs, clone3 and the pidfd suites).
 
@@ -126,9 +126,11 @@ Steps:
 6. Features: `SET_ABI`, load in the caller with `LOAD`/`START`, later
    the userspace-loading primitives.
 
-Old branches `spawn`, `spawn-builder` and `spawn-builder-onefd`
-(worktree `3`, holding the VM `.config`) go once `spawn-exec-split` is
-tested.
+Tested in QEMU (2026-12-21) with no regressions against the old `spawn`,
+including the exec and `binfmt_misc` selftests and an i686 exec.
+The old branches are deleted: `spawn` (77e51cf76402), `spawn-builder`
+(9265b063a9f5) and `spawn-builder-onefd` (ba35a6ce8e4d, never pushed).
+Worktree `3` is the detached incremental build tree with the VM `.config`.
 
 ## Phase 1: no mount namespace (`null-mount-namespace`, worktree `1`)
 
