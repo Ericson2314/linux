@@ -1520,11 +1520,23 @@ Ebusy:
 
 int replace_fd(unsigned fd, struct file *file, unsigned flags)
 {
-	int err;
-	struct files_struct *files = current->files;
-
 	if (!file)
 		return close_fd(fd);
+
+	return replace_fd_in(current->files, fd, file, flags);
+}
+
+/**
+ * replace_fd_in - install a file at a given descriptor in a descriptor table
+ * @files: the table, which need not be current's
+ * @fd: the descriptor
+ * @file: the file; a reference is taken
+ * @flags: O_CLOEXEC or 0
+ */
+int replace_fd_in(struct files_struct *files, unsigned fd, struct file *file,
+		  unsigned flags)
+{
+	int err;
 
 	if (fd >= rlimit(RLIMIT_NOFILE))
 		return -EBADF;
