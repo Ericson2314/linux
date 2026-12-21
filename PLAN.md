@@ -162,6 +162,45 @@ namespace.
 
 General Capsicum-style per-fd rights are parked below.
 
+## Consumer: the Nix sandbox
+
+The Nix Linux sandbox (`src/libstore/linux/build/linux-derivation-builder.cc`)
+forks a helper that `clone()`s the builder with new PID, mount, IPC and UTS
+namespaces, plus network for sandboxed builds and user when available, and
+then sets each up from inside.
+A FreeBSD counterpart without fork, built on the embryo API, is prototyped on
+Nix branch `freebsd-no-fork-explore` (worktree `~/src/nix/freebsd`, commit
+"Dream code: FreeBSD process spawning without fork"); it still forks for
+builtin builders and for bringing up jail networking.
+
+Under the phase 2 rules, Nix's builder configuration would be:
+
+| Namespace | Nix's choice                                | Setup from outside            | Gap?                         |
+|-----------|---------------------------------------------|-------------------------------|------------------------------|
+| Mount     | none (default)                              | root/cwd into a tree built by admin fd | phase 3          |
+| PID       | new, child is PID 1                         | `/proc` for it, in the tree   | verify procfs `pidns` option |
+| User      | new                                         | `uid_map`/`gid_map` via `/proc/PID/` | probably none          |
+| Network   | new (sandboxed); share (fixed-output)       | bring up `lo`                 | yes                          |
+| UTS       | new                                         | hostname `localhost`          | yes, or a later soft "none"  |
+| IPC       | new (as today)                              | nothing                       | none; "none" later           |
+| cgroup    | new with the cgroup feature, else share     | nothing                       | none; "none" later           |
+| Time      | share (as today, now explicit)              | nothing                       | none                         |
+
+Gaps before Nix can spawn builders without fork:
+
+1. Mount tree by admin fd (phase 3).
+2. Bringing up `lo` in a new network namespace without entering it
+   (the Linux side of the FreeBSD jail-networking TODO).
+3. Setting the hostname of a new UTS namespace without entering it.
+   Alternatively, a soft UTS "none" (`uname()` reports the kernel's real
+   values with a fixed nodename) would give Nix what it wants with no
+   namespace.
+4. Mounting `/proc` for the child's new PID namespace from outside; check
+   whether procfs accepts a `pidns` option via `fsconfig()`.
+
+Items 2 and 3 are the same pattern as phase 3, admin of a namespace by fd,
+for network and UTS.
+
 ## Later and parked
 
 - General per-fd rights (Capsicum-style), beyond mount namespace admin:
