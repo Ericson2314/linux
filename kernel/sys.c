@@ -700,6 +700,99 @@ SYSCALL_DEFINE1(setuid, uid_t, uid)
 }
 
 
+/* Whether current, whose credentials are @cred, may set ids arbitrarily. */
+bool current_capable_setid(const struct cred *cred, int cap)
+{
+	return ns_capable_setid(cred->user_ns, cap);
+}
+
+/**
+ * cred_setresuid - the core of setresuid(2)
+ * @new: credentials being prepared from @old
+ * @old: the credentials the change is checked against
+ * @ruid: the new real uid, or an invalid uid to leave it unchanged
+ * @euid: the new effective uid, likewise
+ * @suid: the new saved uid, likewise
+ * @capable: whether the holder of @old has a capability, given @old
+ *
+ * Without CAP_SETUID, each new id must be one of @old's real, effective
+ * and saved uids.
+ */
+int cred_setresuid(struct cred *new, const struct cred *old,
+		   kuid_t ruid, kuid_t euid, kuid_t suid,
+		   bool (*capable)(const struct cred *cred, int cap))
+{
+	bool ruid_new, euid_new, suid_new;
+	int retval;
+
+	ruid_new = uid_valid(ruid)          && !uid_eq(ruid, old->uid) &&
+		   !uid_eq(ruid, old->euid) && !uid_eq(ruid, old->suid);
+	euid_new = uid_valid(euid)          && !uid_eq(euid, old->uid) &&
+		   !uid_eq(euid, old->euid) && !uid_eq(euid, old->suid);
+	suid_new = uid_valid(suid)          && !uid_eq(suid, old->uid) &&
+		   !uid_eq(suid, old->euid) && !uid_eq(suid, old->suid);
+	if ((ruid_new || euid_new || suid_new) && !capable(old, CAP_SETUID))
+		return -EPERM;
+
+	if (uid_valid(ruid)) {
+		new->uid = ruid;
+		if (!uid_eq(ruid, old->uid)) {
+			retval = set_user(new);
+			if (retval < 0)
+				return retval;
+		}
+	}
+	if (uid_valid(euid))
+		new->euid = euid;
+	if (uid_valid(suid))
+		new->suid = suid;
+	new->fsuid = new->euid;
+
+	retval = security_task_fix_setuid(new, old, LSM_SETID_RES);
+	if (retval < 0)
+		return retval;
+
+	return set_cred_ucounts(new);
+}
+
+/**
+ * cred_setresgid - the core of setresgid(2)
+ * @new: credentials being prepared from @old
+ * @old: the credentials the change is checked against
+ * @rgid: the new real gid, or an invalid gid to leave it unchanged
+ * @egid: the new effective gid, likewise
+ * @sgid: the new saved gid, likewise
+ * @capable: whether the holder of @old has a capability, given @old
+ *
+ * Without CAP_SETGID, each new id must be one of @old's real, effective
+ * and saved gids.
+ */
+int cred_setresgid(struct cred *new, const struct cred *old,
+		   kgid_t rgid, kgid_t egid, kgid_t sgid,
+		   bool (*capable)(const struct cred *cred, int cap))
+{
+	bool rgid_new, egid_new, sgid_new;
+
+	rgid_new = gid_valid(rgid)          && !gid_eq(rgid, old->gid) &&
+		   !gid_eq(rgid, old->egid) && !gid_eq(rgid, old->sgid);
+	egid_new = gid_valid(egid)          && !gid_eq(egid, old->gid) &&
+		   !gid_eq(egid, old->egid) && !gid_eq(egid, old->sgid);
+	sgid_new = gid_valid(sgid)          && !gid_eq(sgid, old->gid) &&
+		   !gid_eq(sgid, old->egid) && !gid_eq(sgid, old->sgid);
+	if ((rgid_new || egid_new || sgid_new) && !capable(old, CAP_SETGID))
+		return -EPERM;
+
+	if (gid_valid(rgid))
+		new->gid = rgid;
+	if (gid_valid(egid))
+		new->egid = egid;
+	if (gid_valid(sgid))
+		new->sgid = sgid;
+	new->fsgid = new->egid;
+
+	return security_task_fix_setgid(new, old, LSM_SETID_RES);
+}
+
 /*
  * This function implements a generic ability to update ruid, euid,
  * and suid.  This allows you to implement the 4.4 compatible seteuid().
@@ -711,7 +804,6 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 	struct cred *new;
 	int retval;
 	kuid_t kruid, keuid, ksuid;
-	bool ruid_new, euid_new, suid_new;
 
 	kruid = make_kuid(ns, ruid);
 	keuid = make_kuid(ns, euid);
@@ -735,39 +827,12 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 	    (suid == (uid_t) -1 || uid_eq(ksuid, old->suid)))
 		return 0;
 
-	ruid_new = ruid != (uid_t) -1        && !uid_eq(kruid, old->uid) &&
-		   !uid_eq(kruid, old->euid) && !uid_eq(kruid, old->suid);
-	euid_new = euid != (uid_t) -1        && !uid_eq(keuid, old->uid) &&
-		   !uid_eq(keuid, old->euid) && !uid_eq(keuid, old->suid);
-	suid_new = suid != (uid_t) -1        && !uid_eq(ksuid, old->uid) &&
-		   !uid_eq(ksuid, old->euid) && !uid_eq(ksuid, old->suid);
-	if ((ruid_new || euid_new || suid_new) &&
-	    !ns_capable_setid(old->user_ns, CAP_SETUID))
-		return -EPERM;
-
 	new = prepare_creds();
 	if (!new)
 		return -ENOMEM;
 
-	if (ruid != (uid_t) -1) {
-		new->uid = kruid;
-		if (!uid_eq(kruid, old->uid)) {
-			retval = set_user(new);
-			if (retval < 0)
-				goto error;
-		}
-	}
-	if (euid != (uid_t) -1)
-		new->euid = keuid;
-	if (suid != (uid_t) -1)
-		new->suid = ksuid;
-	new->fsuid = new->euid;
-
-	retval = security_task_fix_setuid(new, old, LSM_SETID_RES);
-	if (retval < 0)
-		goto error;
-
-	retval = set_cred_ucounts(new);
+	retval = cred_setresuid(new, old, kruid, keuid, ksuid,
+				current_capable_setid);
 	if (retval < 0)
 		goto error;
 
@@ -813,7 +878,6 @@ long __sys_setresgid(gid_t rgid, gid_t egid, gid_t sgid)
 	struct cred *new;
 	int retval;
 	kgid_t krgid, kegid, ksgid;
-	bool rgid_new, egid_new, sgid_new;
 
 	krgid = make_kgid(ns, rgid);
 	kegid = make_kgid(ns, egid);
@@ -835,29 +899,12 @@ long __sys_setresgid(gid_t rgid, gid_t egid, gid_t sgid)
 	    (sgid == (gid_t) -1 || gid_eq(ksgid, old->sgid)))
 		return 0;
 
-	rgid_new = rgid != (gid_t) -1        && !gid_eq(krgid, old->gid) &&
-		   !gid_eq(krgid, old->egid) && !gid_eq(krgid, old->sgid);
-	egid_new = egid != (gid_t) -1        && !gid_eq(kegid, old->gid) &&
-		   !gid_eq(kegid, old->egid) && !gid_eq(kegid, old->sgid);
-	sgid_new = sgid != (gid_t) -1        && !gid_eq(ksgid, old->gid) &&
-		   !gid_eq(ksgid, old->egid) && !gid_eq(ksgid, old->sgid);
-	if ((rgid_new || egid_new || sgid_new) &&
-	    !ns_capable_setid(old->user_ns, CAP_SETGID))
-		return -EPERM;
-
 	new = prepare_creds();
 	if (!new)
 		return -ENOMEM;
 
-	if (rgid != (gid_t) -1)
-		new->gid = krgid;
-	if (egid != (gid_t) -1)
-		new->egid = kegid;
-	if (sgid != (gid_t) -1)
-		new->sgid = ksgid;
-	new->fsgid = new->egid;
-
-	retval = security_task_fix_setgid(new, old, LSM_SETID_RES);
+	retval = cred_setresgid(new, old, krgid, kegid, ksgid,
+				current_capable_setid);
 	if (retval < 0)
 		goto error;
 

@@ -131,6 +131,21 @@ EXPORT_SYMBOL(set_groups);
  * Validate a group subscription and, if valid, impose it upon current's task
  * security record.
  */
+/**
+ * cred_setgroups - the core of setgroups(2)
+ * @new: credentials being prepared from @old
+ * @old: the credentials the change is checked against
+ * @group_info: the new groups, sorted
+ *
+ * The caller checks whether the holder of @old may set its groups.
+ */
+int cred_setgroups(struct cred *new, const struct cred *old,
+		   struct group_info *group_info)
+{
+	set_groups(new, group_info);
+	return security_task_fix_setgroups(new, old);
+}
+
 int set_current_groups(struct group_info *group_info)
 {
 	struct cred *new;
@@ -143,9 +158,7 @@ int set_current_groups(struct group_info *group_info)
 
 	old = current_cred();
 
-	set_groups(new, group_info);
-
-	retval = security_task_fix_setgroups(new, old);
+	retval = cred_setgroups(new, old, group_info);
 	if (retval < 0)
 		goto error;
 

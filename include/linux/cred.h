@@ -68,6 +68,15 @@ extern int groups_search(const struct group_info *, kgid_t);
 
 extern int set_current_groups(struct group_info *);
 extern void set_groups(struct cred *, struct group_info *);
+int cred_setgroups(struct cred *new, const struct cred *old,
+		   struct group_info *group_info);
+bool current_capable_setid(const struct cred *cred, int cap);
+int cred_setresuid(struct cred *new, const struct cred *old,
+		   kuid_t ruid, kuid_t euid, kuid_t suid,
+		   bool (*capable)(const struct cred *cred, int cap));
+int cred_setresgid(struct cred *new, const struct cred *old,
+		   kgid_t rgid, kgid_t egid, kgid_t sgid,
+		   bool (*capable)(const struct cred *cred, int cap));
 extern bool may_setgroups(void);
 extern void groups_sort(struct group_info *);
 #else
