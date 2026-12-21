@@ -164,6 +164,10 @@ extern int begin_new_exec(struct linux_binprm * bprm);
 extern void setup_new_exec(struct linux_binprm * bprm);
 extern void finalize_exec(struct linux_binprm *bprm);
 extern void would_dump(struct linux_binprm *, struct file *);
+extern int exec_copy_to_mm(struct mm_struct *mm, unsigned long addr,
+			   const void *src, size_t len);
+extern int exec_clear_mm(struct mm_struct *mm, unsigned long addr, size_t len);
+extern long exec_strnlen_mm(struct mm_struct *mm, unsigned long addr, long n);
 struct file *bprm_open_interpreter(struct linux_binprm *bprm, const char *path);
 void bprm_drop_loader(struct linux_binprm *bprm);
 

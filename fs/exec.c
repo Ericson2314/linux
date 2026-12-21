@@ -1418,6 +1418,68 @@ void would_dump(struct linux_binprm *bprm, struct file *file)
 }
 EXPORT_SYMBOL(would_dump);
 
+/*
+ * Write @len bytes from @src to @addr in @mm, the address space a program is
+ * being set up in: with the user access functions if it is ours, else through
+ * its page tables.
+ */
+int exec_copy_to_mm(struct mm_struct *mm, unsigned long addr, const void *src,
+		    size_t len)
+{
+	if (mm == current->mm)
+		return copy_to_user((void __user *)addr, src, len) ? -EFAULT : 0;
+	if (access_remote_vm(mm, addr, (void *)src, len,
+			     FOLL_WRITE | FOLL_FORCE) != len)
+		return -EFAULT;
+	return 0;
+}
+EXPORT_SYMBOL(exec_copy_to_mm);
+
+/* Zero @len bytes at @addr in @mm, as exec_copy_to_mm(). */
+int exec_clear_mm(struct mm_struct *mm, unsigned long addr, size_t len)
+{
+	static const char zeroes[64];
+
+	if (mm == current->mm)
+		return clear_user((void __user *)addr, len) ? -EFAULT : 0;
+	while (len) {
+		size_t n = min(len, sizeof(zeroes));
+
+		if (exec_copy_to_mm(mm, addr, zeroes, n))
+			return -EFAULT;
+		addr += n;
+		len -= n;
+	}
+	return 0;
+}
+EXPORT_SYMBOL(exec_clear_mm);
+
+/*
+ * The length of the string at @addr in @mm including its NUL, 0 on a fault,
+ * or more than @n if it is longer than @n, as strnlen_user().
+ */
+long exec_strnlen_mm(struct mm_struct *mm, unsigned long addr, long n)
+{
+	char buf[64];
+	long len = 0;
+
+	if (mm == current->mm)
+		return strnlen_user((const char __user *)addr, n);
+	while (len <= n) {
+		int got = access_remote_vm(mm, addr + len, buf, sizeof(buf), FOLL_FORCE);
+		char *nul;
+
+		if (got <= 0)
+			return 0;
+		nul = memchr(buf, 0, got);
+		if (nul)
+			return len + (nul - buf) + 1;
+		len += got;
+	}
+	return n + 1;
+}
+EXPORT_SYMBOL(exec_strnlen_mm);
+
 void setup_new_exec(struct linux_binprm * bprm)
 {
 	/* Setup things that can depend upon the personality */

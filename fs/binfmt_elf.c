@@ -133,14 +133,14 @@ static inline u32 elf_coredump_get_mm_eflags(struct mm_struct *mm, u32 flags)
  * p_filesz when it ends before the page ends (e.g. bss), otherwise this
  * memory will contain the junk from the file that should not be present.
  */
-static int padzero(unsigned long address)
+static int padzero(struct mm_struct *mm, unsigned long address)
 {
 	unsigned long nbyte;
 
 	nbyte = ELF_PAGEOFFSET(address);
 	if (nbyte) {
 		nbyte = ELF_MIN_ALIGN - nbyte;
-		if (clear_user((void __user *)address, nbyte))
+		if (exec_clear_mm(mm, address, nbyte))
 			return -EFAULT;
 	}
 	return 0;
@@ -161,6 +161,12 @@ static int padzero(unsigned long address)
 #define STACK_ALLOC(sp, len) (sp -= len)
 #endif
 
+/* Store @val in the new stack of @mm at @sp. */
+static int put_stack(struct mm_struct *mm, elf_addr_t val, elf_addr_t __user *sp)
+{
+	return exec_copy_to_mm(mm, (unsigned long)sp, &val, sizeof(val));
+}
+
 #ifndef ELF_BASE_PLATFORM
 /*
  * AT_BASE_PLATFORM indicates the "real" hardware/microarchitecture.
@@ -171,11 +177,11 @@ static int padzero(unsigned long address)
 #endif
 
 static int
-create_elf_tables(struct linux_binprm *bprm, const struct elfhdr *exec,
+create_elf_tables(struct linux_binprm *bprm, struct mm_struct *mm,
+		const struct elfhdr *exec,
 		unsigned long interp_load_addr,
 		unsigned long e_entry, unsigned long phdr_addr)
 {
-	struct mm_struct *mm = current->mm;
 	unsigned long p = bprm->p;
 	int argc = bprm->argc;
 	int envc = bprm->envc;
@@ -211,7 +217,7 @@ create_elf_tables(struct linux_binprm *bprm, const struct elfhdr *exec,
 		size_t len = strlen(k_platform) + 1;
 
 		u_platform = (elf_addr_t __user *)STACK_ALLOC(p, len);
-		if (copy_to_user(u_platform, k_platform, len))
+		if (exec_copy_to_mm(mm, (unsigned long)u_platform, k_platform, len))
 			return -EFAULT;
 	}
 
@@ -224,7 +230,8 @@ create_elf_tables(struct linux_binprm *bprm, const struct elfhdr *exec,
 		size_t len = strlen(k_base_platform) + 1;
 
 		u_base_platform = (elf_addr_t __user *)STACK_ALLOC(p, len);
-		if (copy_to_user(u_base_platform, k_base_platform, len))
+		if (exec_copy_to_mm(mm, (unsigned long)u_base_platform,
+				    k_base_platform, len))
 			return -EFAULT;
 	}
 
@@ -234,7 +241,8 @@ create_elf_tables(struct linux_binprm *bprm, const struct elfhdr *exec,
 	get_random_bytes(k_rand_bytes, sizeof(k_rand_bytes));
 	u_rand_bytes = (elf_addr_t __user *)
 		       STACK_ALLOC(p, sizeof(k_rand_bytes));
-	if (copy_to_user(u_rand_bytes, k_rand_bytes, sizeof(k_rand_bytes)))
+	if (exec_copy_to_mm(mm, (unsigned long)u_rand_bytes, k_rand_bytes,
+			    sizeof(k_rand_bytes)))
 		return -EFAULT;
 
 	/* Create the ELF interpreter info */
@@ -330,21 +338,21 @@ create_elf_tables(struct linux_binprm *bprm, const struct elfhdr *exec,
 		return -EFAULT;
 
 	/* Now, let's put argc (and argv, envp if appropriate) on the stack */
-	if (put_user(argc, sp++))
+	if (put_stack(mm, argc, sp++))
 		return -EFAULT;
 
 	/* Populate list of argv pointers back to argv strings. */
 	p = mm->arg_end = mm->arg_start;
 	while (argc-- > 0) {
 		size_t len;
-		if (put_user((elf_addr_t)p, sp++))
+		if (put_stack(mm, p, sp++))
 			return -EFAULT;
-		len = strnlen_user((void __user *)p, MAX_ARG_STRLEN);
+		len = exec_strnlen_mm(mm, p, MAX_ARG_STRLEN);
 		if (!len || len > MAX_ARG_STRLEN)
 			return -EINVAL;
 		p += len;
 	}
-	if (put_user(0, sp++))
+	if (put_stack(mm, 0, sp++))
 		return -EFAULT;
 	mm->arg_end = p;
 
@@ -352,19 +360,20 @@ create_elf_tables(struct linux_binprm *bprm, const struct elfhdr *exec,
 	mm->env_end = mm->env_start = p;
 	while (envc-- > 0) {
 		size_t len;
-		if (put_user((elf_addr_t)p, sp++))
+		if (put_stack(mm, p, sp++))
 			return -EFAULT;
-		len = strnlen_user((void __user *)p, MAX_ARG_STRLEN);
+		len = exec_strnlen_mm(mm, p, MAX_ARG_STRLEN);
 		if (!len || len > MAX_ARG_STRLEN)
 			return -EINVAL;
 		p += len;
 	}
-	if (put_user(0, sp++))
+	if (put_stack(mm, 0, sp++))
 		return -EFAULT;
 	mm->env_end = p;
 
 	/* Put the elf_info on the stack in the right place.  */
-	if (copy_to_user(sp, mm->saved_auxv, ei_index * sizeof(elf_addr_t)))
+	if (exec_copy_to_mm(mm, (unsigned long)sp, mm->saved_auxv,
+			    ei_index * sizeof(elf_addr_t)))
 		return -EFAULT;
 	return 0;
 }
@@ -443,7 +452,7 @@ static unsigned long elf_load(struct mm_struct *mm, struct task_struct *tsk,
 			 * Zero the end of the last mapped page but ignore
 			 * any errors if the segment isn't writable.
 			 */
-			if (padzero(zero_start) && (prot & PROT_WRITE))
+			if (padzero(mm, zero_start) && (prot & PROT_WRITE))
 				return -EFAULT;
 		}
 	} else {
@@ -1316,7 +1325,7 @@ out_free_interp:
 		goto out;
 #endif /* ARCH_HAS_SETUP_ADDITIONAL_PAGES */
 
-	retval = create_elf_tables(bprm, elf_ex, interp_load_addr,
+	retval = create_elf_tables(bprm, mm, elf_ex, interp_load_addr,
 				   e_entry, phdr_addr);
 	if (retval < 0)
 		goto out;
