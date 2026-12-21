@@ -12,19 +12,19 @@ static bool test_mmap_region_basic(void)
 	current->mm = &mm;
 
 	/* Map at 0x300000, length 0x3000. */
-	addr = __mmap_region(NULL, 0x300000, 0x3000, vma_flags, 0x300, NULL);
+	addr = __mmap_region(&mm, NULL, 0x300000, 0x3000, vma_flags, 0x300, NULL);
 	ASSERT_EQ(addr, 0x300000);
 
 	/* Map at 0x250000, length 0x3000. */
-	addr = __mmap_region(NULL, 0x250000, 0x3000, vma_flags, 0x250, NULL);
+	addr = __mmap_region(&mm, NULL, 0x250000, 0x3000, vma_flags, 0x250, NULL);
 	ASSERT_EQ(addr, 0x250000);
 
 	/* Map at 0x303000, merging to 0x300000 of length 0x6000. */
-	addr = __mmap_region(NULL, 0x303000, 0x3000, vma_flags, 0x303, NULL);
+	addr = __mmap_region(&mm, NULL, 0x303000, 0x3000, vma_flags, 0x303, NULL);
 	ASSERT_EQ(addr, 0x303000);
 
 	/* Map at 0x24d000, merging to 0x250000 of length 0x6000. */
-	addr = __mmap_region(NULL, 0x24d000, 0x3000, vma_flags, 0x24d, NULL);
+	addr = __mmap_region(&mm, NULL, 0x24d000, 0x3000, vma_flags, 0x24d, NULL);
 	ASSERT_EQ(addr, 0x24d000);
 
 	ASSERT_EQ(mm.map_count, 2);
@@ -61,16 +61,16 @@ static bool mmap_region_fill_hole(bool merge)
 		vma_flags_set(&middle_flags, VMA_EXEC_BIT);
 
 	/* Map at 0x300000, length 0x3000. */
-	addr = __mmap_region(NULL, 0x300000, 0x3000, vma_flags, 0x300, NULL);
+	addr = __mmap_region(&mm, NULL, 0x300000, 0x3000, vma_flags, 0x300, NULL);
 	ASSERT_EQ(addr, 0x300000);
 
 	/* Map at 0x306000, length 0x3000, leaving a hole. */
-	addr = __mmap_region(NULL, 0x306000, 0x3000, vma_flags, 0x306, NULL);
+	addr = __mmap_region(&mm, NULL, 0x306000, 0x3000, vma_flags, 0x306, NULL);
 	ASSERT_EQ(addr, 0x306000);
 	ASSERT_EQ(mm.map_count, 2);
 
 	/* Map at 0x303000, length 0x3000, filling the hole. */
-	addr = __mmap_region(NULL, 0x303000, 0x3000, middle_flags, 0x303, NULL);
+	addr = __mmap_region(&mm, NULL, 0x303000, 0x3000, middle_flags, 0x303, NULL);
 	ASSERT_EQ(addr, 0x303000);
 	ASSERT_EQ(mm.map_count, merge ? 1 : 3);
 
@@ -130,7 +130,7 @@ static bool test_pure_anon_dev_zero(void)
 	 * offset of 0x10, which we expect to be reset to the anonymous page
 	 * offset.
 	 */
-	addr = __mmap_region(&file, 0x300000, 0x3000, vma_flags, 0x10, NULL);
+	addr = __mmap_region(&mm, &file, 0x300000, 0x3000, vma_flags, 0x10, NULL);
 	ASSERT_EQ(addr, 0x300000);
 
 	/* Assert that it truly is an anonymous mapping. */

@@ -193,7 +193,7 @@ SYSCALL_DEFINE1(brk, unsigned long, brk)
 
 	brkvma = vma_prev_limit(&vmi, mm->start_brk);
 	/* Ok, looks good - let it rip. */
-	if (do_brk_flags(&vmi, brkvma, oldbrk, newbrk - oldbrk,
+	if (do_brk_flags(mm, &vmi, brkvma, oldbrk, newbrk - oldbrk,
 			 EMPTY_VMA_FLAGS) < 0)
 		goto out;
 
@@ -570,7 +570,7 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 			vma_flags_set(&vma_flags, VMA_NORESERVE_BIT);
 	}
 
-	addr = mmap_region(file, addr, len, vma_flags, pgoff, uf);
+	addr = mmap_region(mm, file, addr, len, vma_flags, pgoff, uf);
 	if (!IS_ERR_VALUE(addr) &&
 	    (vma_flags_test(&vma_flags, VMA_LOCKED_BIT) ||
 	     (flags & (MAP_POPULATE | MAP_NONBLOCK)) == MAP_POPULATE))
@@ -1247,7 +1247,7 @@ int vm_brk_flags(unsigned long addr, unsigned long request, bool is_exec)
 		goto munmap_failed;
 
 	vma = vma_prev(&vmi);
-	ret = do_brk_flags(&vmi, vma, addr, len, vma_flags);
+	ret = do_brk_flags(mm, &vmi, vma, addr, len, vma_flags);
 	populate = vma_flags_test(&mm->def_vma_flags, VMA_LOCKED_BIT);
 	mmap_write_unlock(mm);
 	userfaultfd_unmap_complete(mm, &uf);
