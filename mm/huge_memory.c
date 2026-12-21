@@ -1294,7 +1294,7 @@ static unsigned long __thp_get_unmapped_area(struct file *filp,
 	if (len_pad < len || (off + len_pad) < off)
 		return 0;
 
-	ret = mm_get_unmapped_area_vmaflags(filp, addr, len_pad,
+	ret = mm_get_unmapped_area_vmaflags(current->mm, current, filp, addr, len_pad,
 					    off >> PAGE_SHIFT, flags,
 					    vma_flags);
 
@@ -1333,7 +1333,7 @@ unsigned long thp_get_unmapped_area_vmaflags(struct file *filp, unsigned long ad
 	if (ret)
 		return ret;
 
-	return mm_get_unmapped_area_vmaflags(filp, addr, len, pgoff, flags,
+	return mm_get_unmapped_area_vmaflags(current->mm, current, filp, addr, len, pgoff, flags,
 					     vma_flags);
 }
 

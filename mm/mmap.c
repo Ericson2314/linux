@@ -815,14 +815,15 @@ arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 }
 #endif
 
-unsigned long mm_get_unmapped_area_vmaflags(struct file *filp, unsigned long addr,
+unsigned long mm_get_unmapped_area_vmaflags(struct mm_struct *mm,
+		struct task_struct *tsk, struct file *filp, unsigned long addr,
 		unsigned long len, unsigned long pgoff, unsigned long flags,
 		vma_flags_t vma_flags)
 {
-	if (mm_flags_test(MMF_TOPDOWN, current->mm))
-		return arch_get_unmapped_area_topdown(current->mm, current, filp, addr, len, pgoff,
+	if (mm_flags_test(MMF_TOPDOWN, mm))
+		return arch_get_unmapped_area_topdown(mm, tsk, filp, addr, len, pgoff,
 				flags, vma_flags_to_legacy(vma_flags));
-	return arch_get_unmapped_area(current->mm, current, filp, addr, len, pgoff, flags,
+	return arch_get_unmapped_area(mm, tsk, filp, addr, len, pgoff, flags,
 			vma_flags_to_legacy(vma_flags));
 }
 
@@ -866,7 +867,7 @@ __get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
 		addr = thp_get_unmapped_area_vmaflags(file, addr, len,
 						      pgoff, flags, vma_flags);
 	} else {
-		addr = mm_get_unmapped_area_vmaflags(file, addr, len,
+		addr = mm_get_unmapped_area_vmaflags(current->mm, current, file, addr, len,
 						     pgoff, flags, vma_flags);
 	}
 	if (IS_ERR_VALUE(addr))
@@ -882,10 +883,11 @@ __get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
 }
 
 unsigned long
-mm_get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
+mm_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		     struct file *file, unsigned long addr, unsigned long len,
 		     unsigned long pgoff, unsigned long flags)
 {
-	return mm_get_unmapped_area_vmaflags(file, addr, len, pgoff, flags,
+	return mm_get_unmapped_area_vmaflags(mm, tsk, file, addr, len, pgoff, flags,
 					     EMPTY_VMA_FLAGS);
 }
 EXPORT_SYMBOL(mm_get_unmapped_area);
