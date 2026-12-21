@@ -92,8 +92,24 @@ Build on Li Chen's series rather than from scratch:
 
 What phase 2 adds on top of Li Chen's builder:
 
-- New builders start not in any namespace, with root and cwd on failfs,
-  using phase 1; configuration opts into each namespace explicitly.
+- Namespaces are never shared by default.
+  For types that can be "none" (mount, after phase 1), a new builder starts
+  in none.
+  For the rest, the builder has no default: the spawner must opt into
+  either sharing the creator's namespace or a new one, and starting fails
+  if it chose neither.
+  Each type moves to a "none" default once support for it lands.
+- PID in particular needs no "none" state for now: the spawner must choose
+  the creator's namespace or a new child one, with the child as PID 1, and
+  must choose before start.
+  A PID namespace for children that is "none" (no forking, as on branch
+  `null-namespace`), or later pidfd-only forking, can become the default
+  afterwards.
+  Making the child PID 1 of a new namespace adds a level to its
+  `struct pid` after allocation.
+  It has never run, so this is safe; reserving one spare level when
+  allocating an embryo's `struct pid` keeps the pidfd stable.
+- Root and cwd start on failfs, using phase 1.
 - An unprivileged spawner must be able to give the child its *own* root and
   cwd, the counterpart of FreeBSD's `AT_FDROOT`/`AT_FDCWD`.
   Today, moving a root off failfs onto a real directory needs
