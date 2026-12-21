@@ -1546,8 +1546,9 @@ SYSCALL_DEFINE2(setdomainname, char __user *, name, int, len)
 }
 
 /* make sure you are allowed to change @tsk limits before calling this */
-static int do_prlimit(struct task_struct *tsk, unsigned int resource,
-		      struct rlimit *new_rlim, struct rlimit *old_rlim)
+static int __do_prlimit(struct task_struct *tsk, unsigned int resource,
+			struct rlimit *new_rlim, struct rlimit *old_rlim,
+			bool check_cap)
 {
 	struct rlimit *rlim;
 	int retval = 0;
@@ -1572,7 +1573,7 @@ static int do_prlimit(struct task_struct *tsk, unsigned int resource,
 		 * Keep the capable check against init_user_ns until cgroups can
 		 * contain all limits.
 		 */
-		if (new_rlim->rlim_max > rlim->rlim_max &&
+		if (check_cap && new_rlim->rlim_max > rlim->rlim_max &&
 				!capable(CAP_SYS_RESOURCE))
 			retval = -EPERM;
 		if (!retval)
@@ -1607,6 +1608,12 @@ static int do_prlimit(struct task_struct *tsk, unsigned int resource,
 	}
 
 	return retval;
+}
+
+static int do_prlimit(struct task_struct *tsk, unsigned int resource,
+		      struct rlimit *new_rlim, struct rlimit *old_rlim)
+{
+	return __do_prlimit(tsk, resource, new_rlim, old_rlim, true);
 }
 
 SYSCALL_DEFINE2(getrlimit, unsigned int, resource, struct rlimit __user *, rlim)
