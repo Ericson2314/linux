@@ -374,7 +374,8 @@ create_elf_tables(struct linux_binprm *bprm, const struct elfhdr *exec,
  * into memory at "addr". (Note that p_filesz is rounded up to the
  * next page, so any extra bytes from the file must be wiped.)
  */
-static unsigned long elf_map(struct file *filep, unsigned long addr,
+static unsigned long elf_map(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filep, unsigned long addr,
 		const struct elf_phdr *eppnt, int prot, int type,
 		unsigned long total_size)
 {
@@ -399,16 +400,17 @@ static unsigned long elf_map(struct file *filep, unsigned long addr,
 	*/
 	if (total_size) {
 		total_size = ELF_PAGEALIGN(total_size);
-		map_addr = vm_mmap(filep, addr, total_size, prot, type, off);
+		map_addr = vm_mmap_mm(mm, tsk, filep, addr, total_size, prot, type,
+				      off);
 		if (!BAD_ADDR(map_addr))
-			vm_munmap(map_addr+size, total_size-size);
+			vm_munmap_mm(mm, map_addr+size, total_size-size);
 	} else
-		map_addr = vm_mmap(filep, addr, size, prot, type, off);
+		map_addr = vm_mmap_mm(mm, tsk, filep, addr, size, prot, type, off);
 
 	if ((type & MAP_FIXED_NOREPLACE) &&
 	    PTR_ERR((void *)map_addr) == -EEXIST)
 		pr_info("%d (%s): Uhuuh, elf segment at %px requested but the memory is mapped already\n",
-			task_pid_nr(current), current->comm, (void *)addr);
+			task_pid_nr(tsk), tsk->comm, (void *)addr);
 
 	return(map_addr);
 }
@@ -418,7 +420,8 @@ static unsigned long elf_map(struct file *filep, unsigned long addr,
  * into memory at "addr". Memory from "p_filesz" through "p_memsz"
  * rounded up to the next page is zeroed.
  */
-static unsigned long elf_load(struct file *filep, unsigned long addr,
+static unsigned long elf_load(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filep, unsigned long addr,
 		const struct elf_phdr *eppnt, int prot, int type,
 		unsigned long total_size)
 {
@@ -426,7 +429,8 @@ static unsigned long elf_load(struct file *filep, unsigned long addr,
 	unsigned long map_addr;
 
 	if (eppnt->p_filesz) {
-		map_addr = elf_map(filep, addr, eppnt, prot, type, total_size);
+		map_addr = elf_map(mm, tsk, filep, addr, eppnt, prot, type,
+				   total_size);
 		if (BAD_ADDR(map_addr))
 			return map_addr;
 		if (eppnt->p_memsz > eppnt->p_filesz) {
@@ -458,8 +462,8 @@ static unsigned long elf_load(struct file *filep, unsigned long addr,
 		zero_start = ELF_PAGEALIGN(zero_start);
 		zero_end = ELF_PAGEALIGN(zero_end);
 
-		error = vm_brk_flags(zero_start, zero_end - zero_start,
-				     prot & PROT_EXEC);
+		error = vm_brk_flags_mm(mm, tsk, zero_start,
+					zero_end - zero_start, prot & PROT_EXEC);
 		if (error)
 			map_addr = error;
 	}
@@ -650,8 +654,8 @@ static inline int make_prot(u32 p_flags, struct arch_elf_state *arch_state,
    is only provided so that we can read a.out libraries that have
    an ELF header */
 
-static unsigned long load_elf_interp(struct elfhdr *interp_elf_ex,
-		struct file *interpreter,
+static unsigned long load_elf_interp(struct mm_struct *mm, struct task_struct *tsk,
+		struct elfhdr *interp_elf_ex, struct file *interpreter,
 		unsigned long no_base, struct elf_phdr *interp_elf_phdata,
 		struct arch_elf_state *arch_state)
 {
@@ -694,7 +698,7 @@ static unsigned long load_elf_interp(struct elfhdr *interp_elf_ex,
 			else if (no_base && interp_elf_ex->e_type == ET_DYN)
 				load_addr = -vaddr;
 
-			map_addr = elf_load(interpreter, load_addr + vaddr,
+			map_addr = elf_load(mm, tsk, interpreter, load_addr + vaddr,
 					eppnt, elf_prot, elf_type, total_size);
 			total_size = 0;
 			error = map_addr;
@@ -857,6 +861,7 @@ static int load_elf_binary(struct linux_binprm *bprm)
 	struct elfhdr *elf_ex = (struct elfhdr *)bprm->buf;
 	struct elfhdr *interp_elf_ex = NULL;
 	struct arch_elf_state arch_state = INIT_ARCH_ELF_STATE;
+	struct task_struct *tsk = current;
 	struct mm_struct *mm;
 	struct pt_regs *regs;
 
@@ -1027,16 +1032,17 @@ out_free_interp:
 	retval = begin_new_exec(bprm);
 	if (retval)
 		goto out_free_dentry;
+	mm = tsk->mm;
 
 	/* Do this immediately, since STACK_TOP as used in setup_arg_pages
 	   may depend on the personality.  */
-	TASK_SET_PERSONALITY2(current, *elf_ex, &arch_state);
+	TASK_SET_PERSONALITY2(tsk, *elf_ex, &arch_state);
 	if (elf_read_implies_exec(*elf_ex, executable_stack))
-		current->personality |= READ_IMPLIES_EXEC;
+		tsk->personality |= READ_IMPLIES_EXEC;
 
 	const int snapshot_randomize_va_space = READ_ONCE(randomize_va_space);
-	if (!(current->personality & ADDR_NO_RANDOMIZE) && snapshot_randomize_va_space)
-		current->flags |= PF_RANDOMIZE;
+	if (!(tsk->personality & ADDR_NO_RANDOMIZE) && snapshot_randomize_va_space)
+		tsk->flags |= PF_RANDOMIZE;
 
 	setup_new_exec(bprm);
 
@@ -1155,7 +1161,7 @@ out_free_interp:
 			if (interpreter) {
 				/* On ET_DYN with PT_INTERP, we do the ASLR. */
 				load_bias = ELF_ET_DYN_BASE;
-				if (current->flags & PF_RANDOMIZE)
+				if (tsk->flags & PF_RANDOMIZE)
 					load_bias += arch_mmap_rnd();
 				/* Adjust alignment as requested. */
 				if (alignment)
@@ -1176,14 +1182,14 @@ out_free_interp:
 				 * doesn't collide with anything.
 				 */
 				if (alignment > ELF_MIN_ALIGN) {
-					load_bias = elf_load(bprm->file, 0, elf_ppnt,
+					load_bias = elf_load(mm, tsk, bprm->file, 0, elf_ppnt,
 							     elf_prot, elf_flags, total_size);
 					if (BAD_ADDR(load_bias)) {
 						retval = IS_ERR_VALUE(load_bias) ?
 							 PTR_ERR((void*)load_bias) : -EINVAL;
 						goto out_free_dentry;
 					}
-					vm_munmap(load_bias, total_size);
+					vm_munmap_mm(mm, load_bias, total_size);
 					/* Adjust alignment as requested. */
 					if (alignment)
 						load_bias &= ~(alignment - 1);
@@ -1202,7 +1208,7 @@ out_free_interp:
 			load_bias = ELF_PAGESTART(load_bias - vaddr);
 		}
 
-		error = elf_load(bprm->file, load_bias + vaddr, elf_ppnt,
+		error = elf_load(mm, tsk, bprm->file, load_bias + vaddr, elf_ppnt,
 				elf_prot, elf_flags, total_size);
 		if (BAD_ADDR(error)) {
 			retval = IS_ERR_VALUE(error) ?
@@ -1268,7 +1274,7 @@ out_free_interp:
 	end_data += load_bias;
 
 	if (interpreter) {
-		elf_entry = load_elf_interp(interp_elf_ex,
+		elf_entry = load_elf_interp(mm, tsk, interp_elf_ex,
 					    interpreter,
 					    load_bias, interp_elf_phdata,
 					    &arch_state);
@@ -1315,7 +1321,6 @@ out_free_interp:
 	if (retval < 0)
 		goto out;
 
-	mm = current->mm;
 	mm->end_code = end_code;
 	mm->start_code = start_code;
 	mm->start_data = start_data;
@@ -1346,7 +1351,7 @@ out_free_interp:
 	}
 	mm->start_brk = mm->brk = ELF_PAGEALIGN(elf_brk);
 
-	if ((current->flags & PF_RANDOMIZE) && snapshot_randomize_va_space > 1) {
+	if ((tsk->flags & PF_RANDOMIZE) && snapshot_randomize_va_space > 1) {
 		/*
 		 * If we didn't move the brk to ELF_ET_DYN_BASE (above),
 		 * leave a gap between .bss and brk.
@@ -1360,15 +1365,15 @@ out_free_interp:
 
 #ifdef compat_brk_randomized
 	if (brk_moved)
-		current->brk_randomized = 1;
+		tsk->brk_randomized = 1;
 #endif
 
-	if (current->personality & MMAP_PAGE_ZERO) {
+	if (tsk->personality & MMAP_PAGE_ZERO) {
 		/* Why this, you ask???  Well SVr4 maps page 0 as read-only,
 		   and some applications "depend" upon this behavior.
 		   Since we do not have the power to recompile these, we
 		   emulate the SVr4 behavior. Sigh. */
-		error = vm_mmap(NULL, 0, PAGE_SIZE, PROT_READ | PROT_EXEC,
+		error = vm_mmap_mm(mm, tsk, NULL, 0, PAGE_SIZE, PROT_READ | PROT_EXEC,
 				MAP_FIXED | MAP_PRIVATE, 0);
 		if (!error)
 			mseal_mmap_page_zero();
