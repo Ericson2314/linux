@@ -687,7 +687,8 @@ static struct vm_area_struct *find_vma_exact(struct mm_struct *mm,
  * determine whether a mapping should be permitted and, if so, what sort of
  * mapping we're capable of supporting
  */
-static int validate_mmap_request(struct file *file,
+static int validate_mmap_request(struct task_struct *tsk,
+				 struct file *file,
 				 unsigned long addr,
 				 unsigned long len,
 				 unsigned long prot,
@@ -808,7 +809,7 @@ static int validate_mmap_request(struct file *file,
 				return -EPERM;
 		} else if ((prot & PROT_READ) && !(prot & PROT_EXEC)) {
 			/* handle implication of PROT_EXEC by PROT_READ */
-			if (current->personality & READ_IMPLIES_EXEC) {
+			if (tsk->personality & READ_IMPLIES_EXEC) {
 				if (capabilities & NOMMU_MAP_EXEC)
 					prot |= PROT_EXEC;
 			}
@@ -827,7 +828,7 @@ static int validate_mmap_request(struct file *file,
 
 		/* handle PROT_EXEC implication by PROT_READ */
 		if ((prot & PROT_READ) &&
-		    (current->personality & READ_IMPLIES_EXEC))
+		    (tsk->personality & READ_IMPLIES_EXEC))
 			prot |= PROT_EXEC;
 	}
 
@@ -845,7 +846,8 @@ static int validate_mmap_request(struct file *file,
  * we've determined that we can make the mapping, now translate what we
  * now know into VMA flags
  */
-static vm_flags_t determine_vm_flags(struct file *file,
+static vm_flags_t determine_vm_flags(struct task_struct *tsk,
+		struct file *file,
 		unsigned long prot,
 		unsigned long flags,
 		unsigned long capabilities)
@@ -867,7 +869,7 @@ static vm_flags_t determine_vm_flags(struct file *file,
 		else
 			vm_flags |= VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
 
-		if (!(prot & PROT_WRITE) && !current->ptrace)
+		if (!(prot & PROT_WRITE) && !tsk->ptrace)
 			/*
 			 * R/O private file mapping which cannot be used to
 			 * modify memory, especially also not via active ptrace
@@ -1009,7 +1011,8 @@ enomem:
 /*
  * handle mapping creation for uClinux
  */
-unsigned long do_mmap(struct file *file,
+unsigned long __do_mmap(struct mm_struct *mm, struct task_struct *tsk,
+			struct file *file,
 			unsigned long addr,
 			unsigned long len,
 			unsigned long prot,
@@ -1025,18 +1028,18 @@ unsigned long do_mmap(struct file *file,
 	struct rb_node *rb;
 	unsigned long capabilities, result;
 	int ret;
-	VMA_ITERATOR(vmi, current->mm, 0);
+	VMA_ITERATOR(vmi, mm, 0);
 
 	*populate = 0;
 
 	/* decide whether we should attempt the mapping, and if so what sort of
 	 * mapping */
-	ret = validate_mmap_request(file, addr, len, prot, flags, pgoff,
+	ret = validate_mmap_request(tsk, file, addr, len, prot, flags, pgoff,
 				    &capabilities);
 	if (ret < 0)
 		return ret;
 
-	if (current->mm->map_count >= get_sysctl_max_map_count())
+	if (mm->map_count >= get_sysctl_max_map_count())
 		return -ENOMEM;
 
 	/* we ignore the address hint */
@@ -1045,7 +1048,7 @@ unsigned long do_mmap(struct file *file,
 
 	/* we've determined that we can make the mapping, now translate what we
 	 * now know into VMA flags */
-	vm_flags |= determine_vm_flags(file, prot, flags, capabilities);
+	vm_flags |= determine_vm_flags(tsk, file, prot, flags, capabilities);
 
 
 	/* we're going to need to record the mapping */
@@ -1053,7 +1056,7 @@ unsigned long do_mmap(struct file *file,
 	if (!region)
 		goto error_getting_region;
 
-	vma = vm_area_alloc(current->mm);
+	vma = vm_area_alloc(mm);
 	if (!vma)
 		goto error_getting_vma;
 
@@ -1149,7 +1152,7 @@ unsigned long do_mmap(struct file *file,
 		 *   tell us the location of a shared mapping
 		 */
 		if (capabilities & NOMMU_MAP_DIRECT) {
-			addr = file->f_op->get_unmapped_area(file, current->mm, current,
+			addr = file->f_op->get_unmapped_area(file, mm, tsk,
 							     addr, len,
 							     pgoff, flags);
 			if (IS_ERR_VALUE(addr)) {
@@ -1194,7 +1197,7 @@ unsigned long do_mmap(struct file *file,
 	/* okay... we have a mapping; now we have to register it */
 	result = vma->vm_start;
 
-	current->mm->total_vm += len >> PAGE_SHIFT;
+	mm->total_vm += len >> PAGE_SHIFT;
 
 share:
 	BUG_ON(!vma->vm_region);
@@ -1204,8 +1207,8 @@ share:
 
 	add_nommu_region(region);
 
-	setup_vma_to_mm(vma, current->mm);
-	current->mm->map_count++;
+	setup_vma_to_mm(vma, mm);
+	mm->map_count++;
 	/* add the VMA to the tree */
 	vma_iter_store_new(&vmi, vma);
 
@@ -1269,6 +1272,16 @@ error_getting_region:
 			len, current->pid);
 	show_mem();
 	return -ENOMEM;
+}
+
+unsigned long do_mmap(struct file *file, unsigned long addr,
+		      unsigned long len, unsigned long prot,
+		      unsigned long flags, vma_flags_t vma_flags,
+		      unsigned long pgoff, unsigned long *populate,
+		      struct list_head *uf)
+{
+	return __do_mmap(current->mm, current, file, addr, len, prot, flags,
+			 vma_flags, pgoff, populate, uf);
 }
 
 unsigned long ksys_mmap_pgoff(unsigned long addr, unsigned long len,

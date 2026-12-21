@@ -4498,6 +4498,11 @@ get_unmapped_area(struct file *file, unsigned long addr, unsigned long len,
 				   flags, EMPTY_VMA_FLAGS);
 }
 
+unsigned long __do_mmap(struct mm_struct *mm, struct task_struct *tsk,
+	struct file *file, unsigned long addr,
+	unsigned long len, unsigned long prot, unsigned long flags,
+	vma_flags_t vma_flags, unsigned long pgoff, unsigned long *populate,
+	struct list_head *uf);
 unsigned long do_mmap(struct file *file, unsigned long addr,
 	unsigned long len, unsigned long prot, unsigned long flags,
 	vma_flags_t vma_flags, unsigned long pgoff, unsigned long *populate,
