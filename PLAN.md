@@ -55,7 +55,10 @@ null_mntns, failfs, clone3 and the pidfd suites).
 - Not supported yet: new user namespaces and cgroup placement; nothing
   hides the child between creation and exec.
 
-Nix: branch `freebsd-no-fork-explore` (local commits, not pushed).
+Nix: the Linux embryo work is branch `linux-embryo`
+(<https://github.com/Ericson2314/nix/tree/linux-embryo>, worktree
+`~/src/nix/freebsd`), three commits atop `freebsd-no-fork-explore`
+(<https://github.com/NixOS/nix/tree/freebsd-no-fork-explore>).
 
 - `nix::Embryo` is shared with the FreeBSD version: `linux::Embryo` uses
   the builder through raw syscalls and falls back to the old code on
