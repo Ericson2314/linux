@@ -244,8 +244,13 @@ for network and UTS.
 
 - Other namespace types not being in any (user, net, IPC, UTS, cgroup,
   time, PID). `FD_NULL_NS` and the man page are already written to allow it.
-  Older work on this is on branch `null-namespace`, based on v7.1-rc4,
-  which needs rebasing onto phase 1.
+  This work is on branch `null-namespace` (worktree `2`), rebased onto
+  phase 1, with `CLONE_NEW*` ignored for every type that can be "none",
+  as for mount.
+  It is not needed for phases 1 to 3 or for Nix.
+  Note that "none" for time means the task cannot read the clock at all
+  (syscalls denied, vDSO data page replaced with a zero page).
+  UTS should be redone as a soft "none" before going anywhere.
 - `..` handling: blocked conservatively for now. Future: unbounded `..`,
   a `CAP_SYS_ADMIN` root-unset, and a global `O_BENEATH`.
 - RFC to fsdevel: a hierarchy-aware rule for rmdir/unlink detaching mounts in
