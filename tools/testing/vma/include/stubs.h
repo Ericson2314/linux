@@ -18,6 +18,7 @@ struct anon_vma;
 struct anon_vma_chain;
 struct address_space;
 struct unmap_desc;
+struct task_struct;
 
 #define __bitwise
 #define __randomize_layout
@@ -247,6 +248,14 @@ static inline int security_vm_enough_memory_mm(struct mm_struct *mm, long pages)
 static inline bool may_expand_vm(struct mm_struct *mm,
 				 const vma_flags_t *vma_flags,
 				 unsigned long npages)
+{
+	return true;
+}
+
+static inline bool task_may_expand_vm(struct task_struct *tsk,
+				      struct mm_struct *mm,
+				      const vma_flags_t *vma_flags,
+				      unsigned long npages)
 {
 	return true;
 }

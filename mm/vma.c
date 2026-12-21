@@ -13,6 +13,7 @@
 
 struct mmap_state {
 	struct mm_struct *mm;
+	struct task_struct *tsk;	/* The task the mapping is for. */
 	struct vma_iterator *vmi;
 
 	unsigned long addr;
@@ -46,9 +47,10 @@ struct mmap_state {
 	bool check_ksm_early :1;
 };
 
-#define MMAP_STATE(name, mm_, vmi_, addr_, len_, pgoff_, anon_pgoff_, vma_flags_, file_) \
+#define MMAP_STATE(name, mm_, tsk_, vmi_, addr_, len_, pgoff_, anon_pgoff_, vma_flags_, file_) \
 	struct mmap_state name = {					\
 		.mm = mm_,						\
+		.tsk = tsk_,						\
 		.vmi = vmi_,						\
 		.addr = addr_,						\
 		.end = (addr_) + (len_),				\
@@ -2624,7 +2626,8 @@ static int __mmap_setup(struct mmap_state *map, struct vm_area_desc *desc,
 	}
 
 	/* Check against address space limit. */
-	if (!may_expand_vm(map->mm, &map->vma_flags, map->pglen - vms->nr_pages)) {
+	if (!task_may_expand_vm(map->tsk, map->mm, &map->vma_flags,
+				map->pglen - vms->nr_pages)) {
 		error = -ENOMEM;
 		goto abort_unmaps;
 	}
@@ -3073,7 +3076,8 @@ static void map_put_vm_file(struct mmap_state *map)
 		fput(map->vm_file);
 }
 
-static unsigned long __mmap_region(struct mm_struct *mm, struct file *file,
+static unsigned long __mmap_region(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *file,
 		unsigned long addr, unsigned long len, vma_flags_t vma_flags,
 		unsigned long pgoff, struct list_head *uf)
 {
@@ -3081,7 +3085,8 @@ static unsigned long __mmap_region(struct mm_struct *mm, struct file *file,
 	const bool have_mmap_prepare = file && file->f_op->mmap_prepare;
 	VMA_ITERATOR(vmi, mm, addr);
 	const pgoff_t anon_pgoff = addr >> PAGE_SHIFT;
-	MMAP_STATE(map, mm, &vmi, addr, len, pgoff, anon_pgoff, vma_flags, file);
+	MMAP_STATE(map, mm, tsk, &vmi, addr, len, pgoff, anon_pgoff, vma_flags,
+		   file);
 	struct vm_area_desc desc = {
 		.mm = mm,
 		.file = file,
@@ -3159,6 +3164,7 @@ abort_munmap:
  * The caller must write-lock @mm->mmap_lock.
  *
  * @mm: The address space to map into.
+ * @tsk: The task the mapping is for, whose limits apply.
  * @file: If a file-backed mapping, a pointer to the struct file describing the
  * file to be mapped, otherwise NULL.
  * @addr: The page-aligned address at which to perform the mapping.
@@ -3172,7 +3178,8 @@ abort_munmap:
  * Returns: Either an error, or the address at which the requested mapping has
  * been performed.
  */
-unsigned long mmap_region(struct mm_struct *mm, struct file *file,
+unsigned long mmap_region(struct mm_struct *mm, struct task_struct *tsk,
+			  struct file *file,
 			  unsigned long addr, unsigned long len,
 			  vma_flags_t vma_flags, unsigned long pgoff,
 			  struct list_head *uf)
@@ -3199,7 +3206,7 @@ unsigned long mmap_region(struct mm_struct *mm, struct file *file,
 		writable_file_mapping = true;
 	}
 
-	ret = __mmap_region(mm, file, addr, len, vma_flags, pgoff, uf);
+	ret = __mmap_region(mm, tsk, file, addr, len, vma_flags, pgoff, uf);
 
 	/* Clear our write mapping regardless of error. */
 	if (writable_file_mapping)
@@ -3212,6 +3219,7 @@ unsigned long mmap_region(struct mm_struct *mm, struct file *file,
 /**
  * do_brk_flags() - Increase the brk vma if the flags match.
  * @mm: The address space
+ * @tsk: The task the mapping is for, whose limits apply
  * @vmi: The vma iterator
  * @addr: The start address
  * @len: The length of the increase
@@ -3224,7 +3232,8 @@ unsigned long mmap_region(struct mm_struct *mm, struct file *file,
  *
  * Returns: %0 on success, or otherwise an error.
  */
-int do_brk_flags(struct mm_struct *mm, struct vma_iterator *vmi,
+int do_brk_flags(struct mm_struct *mm, struct task_struct *tsk,
+		 struct vma_iterator *vmi,
 		 struct vm_area_struct *vma, unsigned long addr,
 		 unsigned long len, vma_flags_t vma_flags)
 {
@@ -3239,7 +3248,7 @@ int do_brk_flags(struct mm_struct *mm, struct vma_iterator *vmi,
 	vma_flags_set_mask(&vma_flags, mm->def_vma_flags);
 
 	vma_flags = ksm_vma_flags(mm, NULL, vma_flags);
-	if (!may_expand_vm(mm, &vma_flags, len >> PAGE_SHIFT))
+	if (!task_may_expand_vm(tsk, mm, &vma_flags, len >> PAGE_SHIFT))
 		return -ENOMEM;
 
 	if (mm->map_count > get_sysctl_max_map_count())
