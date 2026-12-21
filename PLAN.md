@@ -123,8 +123,28 @@ Steps:
 5. `binfmt_misc` and `open_exec`: look up the instance from the bprm's
    credentials, resolve interpreters against an explicit `fs_struct`, and
    install the execfd into a given files table (`replace_fd_in()`).
-6. Features: `SET_ABI`, load in the caller with `LOAD`/`START`, later
-   the userspace-loading primitives.
+6. Restructure plain `execve()` as "resolve, build the mm, copy strings,
+   commit", so `execve()` and the builder share one control flow:
+   - Resolve the handler chain first (`#!`, `binfmt_misc`, ELF); the
+     handlers return their argv prefix instead of rewriting argv in
+     place. The ABI and the prefix are then known.
+   - Create the new mm with its final layout and map the image into it
+     (needs step 4).
+   - Copy envp and argv from the caller straight into the final stack:
+     no provisional stack, no `relocate_vma_down`.
+   - Write the tables, and only then pass the point of no return and
+     commit the mm to the task (`begin_new_exec`).
+   Bonus: every failure (bad image, `EFAULT` on argv, `ENOMEM` while
+   mapping) returns an error instead of killing the process.
+7. Features:
+   - `SET_ABI`.
+   - `LOAD {dirfd, path, flags}`, then `SET_ARGV` and `SET_ENVP` in either
+     order (argv's block is moved down when envp comes second, keeping
+     exec's usual layout), then `START` (tables, registers, wake).
+     Executable first is the one enforced order; credential and stack
+     rlimit changes after `LOAD` fail with `EBUSY`; setting argv or envp
+     twice fails for now. `RUN` stays as all four in one call.
+   - Later, the userspace-loading primitives.
 
 Tested in QEMU (2026-12-21) with no regressions against the old `spawn`,
 including the exec and `binfmt_misc` selftests and an i686 exec.
