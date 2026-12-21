@@ -606,8 +606,8 @@ int setup_arg_pages(struct linux_binprm *bprm,
 {
 	int ret;
 	unsigned long stack_shift;
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma = bprm->vma;
+	struct mm_struct *mm = vma->vm_mm;
 	struct vm_area_struct *prev = NULL;
 	vm_flags_t vm_flags;
 	unsigned long stack_base;
@@ -715,7 +715,7 @@ int setup_arg_pages(struct linux_binprm *bprm,
 #else
 	stack_base = vma->vm_end - stack_expand;
 #endif
-	current->mm->start_stack = bprm->p;
+	mm->start_stack = bprm->p;
 	ret = expand_stack_locked(vma, stack_base);
 	if (ret)
 		ret = -EFAULT;
