@@ -175,6 +175,13 @@ Steps:
      starts. Unlike Li Chen's rejected v1 templates, it is fork of a real
      embryo, not a new template object.
    - Later, the userspace-loading primitives.
+   - `SET_ID_MAP` (new user namespaces and their maps, also covering
+     `uid-range`) and `SET_CGROUP` (as `CLONE_INTO_CGROUP`), so every Nix
+     sandbox is set up by the parent and the embryo is then only started:
+     Nix drops the `userNamespaceSync` pipe and the `\1`/`\2` setup messages
+     (`processSandboxSetupMessages()`); recursive-nix just mounts the daemon
+     socket into the detached tree. The fork path stays only as the
+     fallback for kernels without embryos.
    - Once pushed and tested: a man-pages branch in `~/src/linux-man-pages`
      documenting `pidfd_open(PIDFD_EMPTY)` and `pidfd_config()`, like
      `setns-null-ns`; John reviews those.
