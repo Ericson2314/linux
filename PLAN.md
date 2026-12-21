@@ -112,6 +112,50 @@ Mapping from FreeBSD, to check against Li Chen's actual API:
 | `pdsetsigmask` etc.        | signal state                                       |
 | `pdexec`                   | exec in the child's own context                    |
 
+## Phase 3: per-fd rights (Capsicum-style)
+
+Not started.
+Phases 1 and 2 already give capability mode for the filesystem: a child
+in no mount namespace, with a failfs root and cwd, can reach files only
+through the fds it is handed, e.g. detached trees from `open_tree()` /
+`fsmount()`.
+What is missing is limiting what each fd allows.
+
+Reference: Google's Capsicum port, <https://github.com/google/capsicum-linux>
+(branch `capsicum`, last based on v4.11 in 2017, unmaintained since 2020;
+fetched locally as remote `capsicum`).
+Rebasing is not practical, and much of that tree has since gone upstream in
+other forms (`execveat()`, seccomp `TSYNC`, `openat2()` `RESOLVE_BENEATH`,
+pidfds in place of procdesc).
+The per-fd rights are what remain.
+
+How the old tree did it:
+
+- A capability is a wrapper `struct file` in the fd table, pointing at the
+  real file and carrying rights, plus allowed `fcntl` commands and `ioctl`
+  numbers.
+- Every fd lookup was converted to a rights-checking variant
+  (`fdgetr(fd, CAP_READ, ...)`), roughly 150 call sites, returning
+  `-ENOTCAPABLE`.
+- Lookups relative to a limited directory fd check lookup rights, and new fds
+  opened through it inherit them.
+- Upstream reviewers objected to the wrapper files in particular.
+
+Proposed re-implementation:
+
+- Store rights alongside the fd-table slot, as FreeBSD does with
+  `fde_caps`, not in a wrapper file: a parallel array, or a pointer
+  allocated only for limited fds.
+- Use a `CLASS(fd_rights, f)(fd, CAP_...)` variant of today's `CLASS(fd)`,
+  so each call-site change is one line.
+  Unconverted sites require all rights, which fails closed.
+- Match FreeBSD's rights constants, so Capsicum-aware userspace (including
+  the FreeBSD Nix prototype) ports directly.
+- First series: rights on directory fds (lookup-only, read-only versus
+  write, no `fchmod`/`fchown`), which covers handing detached trees to a
+  child.
+  Read, write and mmap rights on regular files come later.
+
 ## Later and parked
 
 - Other namespace types not being in any (user, net, IPC, UTS, cgroup,
