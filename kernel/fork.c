@@ -1581,7 +1581,7 @@ fail_nomem:
 	return NULL;
 }
 
-static int copy_mm(u64 clone_flags, struct task_struct *tsk)
+static int copy_mm(u64 clone_flags, struct task_struct *tsk, bool embryo)
 {
 	struct mm_struct *mm, *oldmm;
 
@@ -1594,6 +1594,10 @@ static int copy_mm(u64 clone_flags, struct task_struct *tsk)
 
 	tsk->mm = NULL;
 	tsk->active_mm = NULL;
+
+	/* An embryo gets its address space from exec, before userspace. */
+	if (embryo)
+		return 0;
 
 	/*
 	 * Are we cloning a kernel thread?
@@ -2207,7 +2211,7 @@ __latent_entropy struct task_struct *copy_process(
 	retval = copy_exec_state(clone_flags, p);
 	if (retval)
 		goto bad_fork_free;
-	retval = copy_creds(p, clone_flags);
+	retval = copy_creds(p, clone_flags, args->cred);
 	if (retval < 0)
 		goto bad_fork_free;
 
@@ -2333,12 +2337,26 @@ __latent_entropy struct task_struct *copy_process(
 	retval = copy_semundo(clone_flags, p);
 	if (retval)
 		goto bad_fork_cleanup_security;
-	retval = copy_files(clone_flags, p, args->no_files);
+	if (args->files) {
+		atomic_inc(&args->files->count);
+		p->files = args->files;
+		retval = 0;
+	} else {
+		retval = copy_files(clone_flags, p, args->no_files);
+	}
 	if (retval)
 		goto bad_fork_cleanup_semundo;
-	retval = copy_fs(clone_flags, p,
-			 (args->umh ? COPY_FS_UMH : 0) |
-			 (args->idle ? COPY_FS_IDLE : 0));
+	if (args->fs) {
+		read_seqlock_excl(&args->fs->seq);
+		args->fs->users++;
+		read_sequnlock_excl(&args->fs->seq);
+		p->real_fs = p->fs = args->fs;
+		retval = 0;
+	} else {
+		retval = copy_fs(clone_flags, p,
+				 (args->umh ? COPY_FS_UMH : 0) |
+				 (args->idle ? COPY_FS_IDLE : 0));
+	}
 	if (retval)
 		goto bad_fork_cleanup_semundo;
 	retval = copy_sighand(clone_flags, p);
@@ -2347,13 +2365,19 @@ __latent_entropy struct task_struct *copy_process(
 	retval = copy_signal(clone_flags, p);
 	if (retval)
 		goto bad_fork_cleanup_sighand;
-	retval = copy_mm(clone_flags, p);
+	retval = copy_mm(clone_flags, p, args->embryo);
 	if (retval)
 		goto bad_fork_cleanup_signal;
 	retval = user_events_fork(p, clone_flags);
 	if (retval)
 		goto bad_fork_cleanup_mm;
-	retval = copy_namespaces(clone_flags, p);
+	if (args->nsproxy) {
+		get_nsproxy(args->nsproxy);
+		p->nsproxy = args->nsproxy;
+		retval = 0;
+	} else {
+		retval = copy_namespaces(clone_flags, p);
+	}
 	if (retval)
 		goto bad_fork_cleanup_user_events;
 	retval = copy_io(clone_flags, p);

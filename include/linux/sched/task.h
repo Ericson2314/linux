@@ -32,6 +32,12 @@ struct kernel_clone_args {
 	u32 user_worker:1;
 	u32 no_files:1;
 	u32 umh:1;
+	/*
+	 * Start without an address space (the child execs before reaching
+	 * userspace), and take files, fs, namespaces and credentials from
+	 * the fields below instead of from the parent.
+	 */
+	u32 embryo:1;
 	unsigned long stack;
 	unsigned long stack_size;
 	unsigned long tls;
@@ -45,6 +51,11 @@ struct kernel_clone_args {
 	struct cgroup *cgrp;
 	struct css_set *cset;
 	unsigned int kill_seq;
+	/* Embryo state, of which the new process takes a reference. */
+	struct files_struct *files;
+	struct fs_struct *fs;
+	struct nsproxy *nsproxy;
+	const struct cred *cred;
 };
 
 /*

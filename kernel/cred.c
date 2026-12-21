@@ -269,7 +269,8 @@ struct cred *prepare_exec_creds(void)
  * The new process gets the current process's subjective credentials as its
  * objective and subjective credentials
  */
-int copy_creds(struct task_struct *p, u64 clone_flags)
+int copy_creds(struct task_struct *p, u64 clone_flags,
+	       const struct cred *override)
 {
 	struct cred *new;
 	int ret;
@@ -277,6 +278,20 @@ int copy_creds(struct task_struct *p, u64 clone_flags)
 #ifdef CONFIG_KEYS_REQUEST_CACHE
 	p->cached_requested_key = NULL;
 #endif
+
+	/*
+	 * An embryo takes credentials prepared for it in advance; they were
+	 * set up like a fresh process's, without thread or process keyring.
+	 */
+	if (override) {
+		if (clone_flags & (CLONE_THREAD | CLONE_NEWUSER))
+			return -EINVAL;
+		p->real_cred = get_cred_many(override, 2);
+		p->cred = p->real_cred;
+		inc_rlimit_ucounts(task_ucounts(p), UCOUNT_RLIMIT_NPROC, 1);
+		get_cred_namespaces(p);
+		return 0;
+	}
 
 	if (
 #ifdef CONFIG_KEYS
