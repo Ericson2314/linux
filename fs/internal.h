@@ -374,3 +374,9 @@ void failfs_get_root(struct path *path);
 void __init failfs_init(void);
 bool failfs_mnt(const struct vfsmount *mnt);
 int failfs_current_chdir(void);
+
+/*
+ * open.c
+ */
+int dirfd_to_path(int fd, struct path *path);
+int chroot_fs_struct(struct fs_struct *fs, const struct path *path);

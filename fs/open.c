@@ -572,12 +572,17 @@ retry:
 	return error;
 }
 
-SYSCALL_DEFINE1(fchdir, unsigned int, fd)
+/**
+ * dirfd_to_path - the directory an fd refers to, to change into
+ * @fd: the file descriptor
+ * @path: set to the directory, with a reference, on success
+ *
+ * The checks fchdir() and fchroot() make: @fd must be an open directory
+ * that may be searched and changed into.
+ */
+int dirfd_to_path(int fd, struct path *path)
 {
 	int error;
-
-	if ((int)fd == FD_FAILFS_ROOT)
-		return failfs_current_chdir();
 
 	CLASS(fd_raw, f)(fd);
 	if (fd_empty(f))
@@ -587,9 +592,28 @@ SYSCALL_DEFINE1(fchdir, unsigned int, fd)
 		return -ENOTDIR;
 
 	error = file_permission(fd_file(f), MAY_EXEC | MAY_CHDIR);
-	if (!error)
-		set_fs_pwd(current->fs, &fd_file(f)->f_path);
-	return error;
+	if (error)
+		return error;
+
+	*path = fd_file(f)->f_path;
+	path_get(path);
+	return 0;
+}
+
+SYSCALL_DEFINE1(fchdir, unsigned int, fd)
+{
+	struct path path;
+	int error;
+
+	if ((int)fd == FD_FAILFS_ROOT)
+		return failfs_current_chdir();
+
+	error = dirfd_to_path(fd, &path);
+	if (error)
+		return error;
+	set_fs_pwd(current->fs, &path);
+	path_put(&path);
+	return 0;
 }
 
 SYSCALL_DEFINE1(chroot, const char __user *, filename)
@@ -610,9 +634,7 @@ retry:
 	error = -EPERM;
 	if (!ns_capable(current_user_ns(), CAP_SYS_CHROOT))
 		goto dput_and_out;
-	error = security_path_chroot(&path);
-	if (!error)
-		set_fs_root(current->fs, &path);
+	error = chroot_fs_struct(current->fs, &path);
 dput_and_out:
 	path_put(&path);
 	if (retry_estale(error, lookup_flags)) {
@@ -643,28 +665,34 @@ SYSCALL_DEFINE2(fchroot, int, fd, unsigned int, flags)
 		}
 		failfs_get_root(&path);
 	} else {
-		CLASS(fd_raw, f)(fd);
-		if (fd_empty(f))
-			return -EBADF;
-
-		if (!d_can_lookup(fd_file(f)->f_path.dentry))
-			return -ENOTDIR;
-
-		error = file_permission(fd_file(f), MAY_EXEC | MAY_CHDIR);
+		error = dirfd_to_path(fd, &path);
 		if (error)
 			return error;
 
-		if (!ns_capable(current_user_ns(), CAP_SYS_CHROOT))
+		if (!ns_capable(current_user_ns(), CAP_SYS_CHROOT)) {
+			path_put(&path);
 			return -EPERM;
-
-		path = fd_file(f)->f_path;
-		path_get(&path);
+		}
 	}
 
-	error = security_path_chroot(&path);
-	if (!error)
-		set_fs_root(current->fs, &path);
+	error = chroot_fs_struct(current->fs, &path);
 	path_put(&path);
+	return error;
+}
+
+/**
+ * chroot_fs_struct - set the root of an fs_struct, as chroot() does
+ * @fs: the fs_struct, which need not be current's
+ * @path: the new root
+ *
+ * The caller has checked that the change is permitted, apart from by LSMs.
+ */
+int chroot_fs_struct(struct fs_struct *fs, const struct path *path)
+{
+	int error = security_path_chroot(path);
+
+	if (!error)
+		set_fs_root(fs, path);
 	return error;
 }
 
