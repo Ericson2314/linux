@@ -143,7 +143,9 @@ Steps:
      exec's usual layout), then `START` (tables, registers, wake).
      Executable first is the one enforced order; credential and stack
      rlimit changes after `LOAD` fail with `EBUSY`; setting argv or envp
-     twice fails for now. `RUN` stays as all four in one call.
+     twice fails for now. `RUN` and `struct pidfd_config_run` go away once the steps exist (nothing is
+     upstream to stay compatible with); one-call spawning belongs in
+     userspace (`posix_spawn()`, Nix's `Embryo::exec()`).
    - Later, the userspace-loading primitives.
 
 Tested in QEMU (2026-12-21) with no regressions against the old `spawn`,
