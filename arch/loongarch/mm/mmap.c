@@ -92,7 +92,8 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 	return vm_unmapped_area(current->mm, &info);
 }
 
-unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr0,
+unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr0,
 	unsigned long len, unsigned long pgoff, unsigned long flags,
 	vm_flags_t vm_flags)
 {
@@ -104,7 +105,8 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, un
  * There is no need to export this but sched.h declares the function as
  * extern so making it static here results in an error.
  */
-unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp,
+unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp,
 	unsigned long addr0, unsigned long len, unsigned long pgoff,
 	unsigned long flags, vm_flags_t vm_flags)
 {

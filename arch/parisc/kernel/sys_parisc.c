@@ -170,7 +170,8 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 	return vm_unmapped_area(current->mm, &info);
 }
 
-unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 	unsigned long len, unsigned long pgoff, unsigned long flags,
 	vm_flags_t vm_flags)
 {
@@ -178,7 +179,8 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, un
 			addr, len, pgoff, flags, UP);
 }
 
-unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp,
+unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp,
 	unsigned long addr, unsigned long len, unsigned long pgoff,
 	unsigned long flags, vm_flags_t vm_flags)
 {

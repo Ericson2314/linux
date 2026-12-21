@@ -22,7 +22,8 @@
  * We unconditionally provide this function for all cases.
  */
 unsigned long
-arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 		unsigned long len, unsigned long pgoff,
 		unsigned long flags, vm_flags_t vm_flags)
 {

@@ -131,7 +131,8 @@ static inline unsigned long stack_guard_placement(vm_flags_t vm_flags)
 }
 
 unsigned long
-arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr, unsigned long len,
+arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr, unsigned long len,
 		       unsigned long pgoff, unsigned long flags, vm_flags_t vm_flags)
 {
 	struct vm_area_struct *vma;
@@ -170,7 +171,8 @@ arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long ad
 }
 
 unsigned long
-arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, unsigned long addr0,
+arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr0,
 			  unsigned long len, unsigned long pgoff,
 			  unsigned long flags, vm_flags_t vm_flags)
 {
@@ -241,5 +243,5 @@ bottomup:
 	 * can happen with large stack limits and large mmap()
 	 * allocations.
 	 */
-	return arch_get_unmapped_area(mm, filp, addr0, len, pgoff, flags, 0);
+	return arch_get_unmapped_area(mm, tsk, filp, addr0, len, pgoff, flags, 0);
 }

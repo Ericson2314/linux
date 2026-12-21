@@ -649,7 +649,8 @@ static int file_to_psize(struct file *file)
 }
 #endif
 
-unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp,
+unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp,
 				     unsigned long addr,
 				     unsigned long len,
 				     unsigned long pgoff,
@@ -659,7 +660,7 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp,
 	unsigned int psize;
 
 	if (radix_enabled())
-		return generic_get_unmapped_area(mm, filp, addr, len, pgoff, flags,
+		return generic_get_unmapped_area(mm, tsk, filp, addr, len, pgoff, flags,
 						 legacy_to_vma_flags(vm_flags));
 
 	if (filp && is_file_hugepages(filp))
@@ -670,7 +671,8 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp,
 	return slice_get_unmapped_area(addr, len, flags, psize, 0);
 }
 
-unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp,
+unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp,
 					     const unsigned long addr0,
 					     const unsigned long len,
 					     const unsigned long pgoff,
@@ -680,7 +682,7 @@ unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *
 	unsigned int psize;
 
 	if (radix_enabled())
-		return generic_get_unmapped_area_topdown(mm, filp, addr0, len,
+		return generic_get_unmapped_area_topdown(mm, tsk, filp, addr0, len,
 				pgoff, flags, legacy_to_vma_flags(vm_flags));
 
 	if (filp && is_file_hugepages(filp))

@@ -76,7 +76,8 @@ static unsigned long get_align_mask(struct file *filp, unsigned long flags)
 	return 0;
 }
 
-unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 				     unsigned long len, unsigned long pgoff,
 				     unsigned long flags, vm_flags_t vm_flags)
 {
@@ -111,7 +112,8 @@ check_asce_limit:
 	return check_asce_limit(mm, addr, len);
 }
 
-unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, unsigned long addr,
+unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 					     unsigned long len, unsigned long pgoff,
 					     unsigned long flags, vm_flags_t vm_flags)
 {

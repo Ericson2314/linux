@@ -183,11 +183,13 @@ extern void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 				  const struct rlimit *rlim_stack);
 
 unsigned long
-arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 		       unsigned long len, unsigned long pgoff,
 		       unsigned long flags, vm_flags_t vm_flags);
 unsigned long
-arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, unsigned long addr,
+arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 			       unsigned long len, unsigned long pgoff,
 			       unsigned long flags, vm_flags_t);
 
@@ -200,11 +202,13 @@ unsigned long mm_get_unmapped_area_vmaflags(struct file *filp,
 		unsigned long flags, vma_flags_t vma_flags);
 
 unsigned long
-generic_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+generic_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 			  unsigned long len, unsigned long pgoff,
 			  unsigned long flags, vma_flags_t vma_flags);
 unsigned long
-generic_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, unsigned long addr,
+generic_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 				  unsigned long len, unsigned long pgoff,
 				  unsigned long flags, vma_flags_t vma_flags);
 #else

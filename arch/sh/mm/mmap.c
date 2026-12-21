@@ -51,7 +51,8 @@ static inline unsigned long COLOUR_ALIGN(unsigned long addr,
 	return base + off;
 }
 
-unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 	unsigned long len, unsigned long pgoff, unsigned long flags,
 	vm_flags_t vm_flags)
 {
@@ -97,7 +98,8 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, un
 }
 
 unsigned long
-arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, const unsigned long addr0,
+arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, const unsigned long addr0,
 			  const unsigned long len, const unsigned long pgoff,
 			  const unsigned long flags, vm_flags_t vm_flags)
 {

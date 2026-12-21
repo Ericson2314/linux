@@ -701,7 +701,8 @@ unsigned long vm_unmapped_area(struct mm_struct *mm,
  * This function "knows" that -ENOMEM has the bits set.
  */
 unsigned long
-generic_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+generic_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 			  unsigned long len, unsigned long pgoff,
 			  unsigned long flags, vma_flags_t vma_flags)
 {
@@ -735,11 +736,12 @@ generic_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long
 
 #ifndef HAVE_ARCH_UNMAPPED_AREA
 unsigned long
-arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long addr,
+arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 		       unsigned long len, unsigned long pgoff,
 		       unsigned long flags, vm_flags_t vm_flags)
 {
-	return generic_get_unmapped_area(mm, filp, addr, len, pgoff, flags,
+	return generic_get_unmapped_area(mm, tsk, filp, addr, len, pgoff, flags,
 					 legacy_to_vma_flags(vm_flags));
 }
 #endif
@@ -749,7 +751,8 @@ arch_get_unmapped_area(struct mm_struct *mm, struct file *filp, unsigned long ad
  * stack's low limit (the base):
  */
 unsigned long
-generic_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, unsigned long addr,
+generic_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 				  unsigned long len, unsigned long pgoff,
 				  unsigned long flags, vma_flags_t vma_flags)
 {
@@ -802,11 +805,12 @@ generic_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, unsig
 
 #ifndef HAVE_ARCH_UNMAPPED_AREA_TOPDOWN
 unsigned long
-arch_get_unmapped_area_topdown(struct mm_struct *mm, struct file *filp, unsigned long addr,
+arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
+		struct file *filp, unsigned long addr,
 			       unsigned long len, unsigned long pgoff,
 			       unsigned long flags, vm_flags_t vm_flags)
 {
-	return generic_get_unmapped_area_topdown(mm, filp, addr, len, pgoff, flags,
+	return generic_get_unmapped_area_topdown(mm, tsk, filp, addr, len, pgoff, flags,
 						 legacy_to_vma_flags(vm_flags));
 }
 #endif
@@ -816,9 +820,9 @@ unsigned long mm_get_unmapped_area_vmaflags(struct file *filp, unsigned long add
 		vma_flags_t vma_flags)
 {
 	if (mm_flags_test(MMF_TOPDOWN, current->mm))
-		return arch_get_unmapped_area_topdown(current->mm, filp, addr, len, pgoff,
+		return arch_get_unmapped_area_topdown(current->mm, current, filp, addr, len, pgoff,
 				flags, vma_flags_to_legacy(vma_flags));
-	return arch_get_unmapped_area(current->mm, filp, addr, len, pgoff, flags,
+	return arch_get_unmapped_area(current->mm, current, filp, addr, len, pgoff, flags,
 			vma_flags_to_legacy(vma_flags));
 }
 
