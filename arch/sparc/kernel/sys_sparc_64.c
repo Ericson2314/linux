@@ -280,13 +280,13 @@ unsigned long get_fb_unmapped_area(struct file *filp, unsigned long orig_addr, u
 EXPORT_SYMBOL(get_fb_unmapped_area);
 
 /* Essentially the same as PowerPC.  */
-static unsigned long mmap_rnd(void)
+static unsigned long mmap_rnd(struct task_struct *tsk)
 {
 	unsigned long rnd = 0UL;
 
-	if (current->flags & PF_RANDOMIZE) {
+	if (tsk->flags & PF_RANDOMIZE) {
 		unsigned long val = get_random_long();
-		if (test_thread_flag(TIF_32BIT))
+		if (test_tsk_thread_flag(tsk, TIF_32BIT))
 			rnd = (val % (1UL << (23UL-PAGE_SHIFT)));
 		else
 			rnd = (val % (1UL << (30UL-PAGE_SHIFT)));
@@ -294,9 +294,10 @@ static unsigned long mmap_rnd(void)
 	return rnd << PAGE_SHIFT;
 }
 
-void arch_pick_mmap_layout(struct mm_struct *mm, const struct rlimit *rlim_stack)
+void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
+			   const struct rlimit *rlim_stack)
 {
-	unsigned long random_factor = mmap_rnd();
+	unsigned long random_factor = mmap_rnd(tsk);
 	unsigned long gap;
 
 	/*
@@ -304,8 +305,8 @@ void arch_pick_mmap_layout(struct mm_struct *mm, const struct rlimit *rlim_stack
 	 * bit is set, or if the expected stack growth is unlimited:
 	 */
 	gap = rlim_stack->rlim_cur;
-	if (!test_thread_flag(TIF_32BIT) ||
-	    (current->personality & ADDR_COMPAT_LAYOUT) ||
+	if (!test_tsk_thread_flag(tsk, TIF_32BIT) ||
+	    (tsk->personality & ADDR_COMPAT_LAYOUT) ||
 	    gap == RLIM_INFINITY ||
 	    sysctl_legacy_va_layout) {
 		mm->mmap_base = TASK_UNMAPPED_BASE + random_factor;

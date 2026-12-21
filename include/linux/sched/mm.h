@@ -179,7 +179,7 @@ static inline void mm_update_next_owner(struct mm_struct *mm)
 #define arch_get_mmap_base(addr, base) (base)
 #endif
 
-extern void arch_pick_mmap_layout(struct mm_struct *mm,
+extern void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 				  const struct rlimit *rlim_stack);
 
 unsigned long
@@ -209,6 +209,7 @@ generic_get_unmapped_area_topdown(struct file *filp, unsigned long addr,
 				  unsigned long flags, vma_flags_t vma_flags);
 #else
 static inline void arch_pick_mmap_layout(struct mm_struct *mm,
+					 struct task_struct *tsk,
 					 const struct rlimit *rlim_stack) {}
 #endif
 

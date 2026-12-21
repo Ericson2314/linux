@@ -38,10 +38,11 @@ unsigned long task_size_64bit(int full_addr_space)
 	return full_addr_space ? TASK_SIZE_MAX : DEFAULT_MAP_WINDOW;
 }
 
-static unsigned long stack_maxrandom_size(unsigned long task_size)
+static unsigned long stack_maxrandom_size(struct task_struct *tsk,
+					  unsigned long task_size)
 {
 	unsigned long max = 0;
-	if (current->flags & PF_RANDOMIZE) {
+	if (tsk->flags & PF_RANDOMIZE) {
 		max = (-1UL) & __STACK_RND_MASK(task_size == task_size_32bit());
 		max <<= PAGE_SHIFT;
 	}
@@ -59,31 +60,32 @@ static unsigned long stack_maxrandom_size(unsigned long task_size)
 
 #define SIZE_128M    (128 * 1024 * 1024UL)
 
-static int mmap_is_legacy(void)
+static int mmap_is_legacy(struct task_struct *tsk)
 {
-	if (current->personality & ADDR_COMPAT_LAYOUT)
+	if (tsk->personality & ADDR_COMPAT_LAYOUT)
 		return 1;
 
 	return sysctl_legacy_va_layout;
 }
 
-static unsigned long arch_rnd(unsigned int rndbits)
+static unsigned long arch_rnd(struct task_struct *tsk, unsigned int rndbits)
 {
-	if (!(current->flags & PF_RANDOMIZE))
+	if (!(tsk->flags & PF_RANDOMIZE))
 		return 0;
 	return (get_random_long() & ((1UL << rndbits) - 1)) << PAGE_SHIFT;
 }
 
 unsigned long arch_mmap_rnd(void)
 {
-	return arch_rnd(mmap_is_ia32() ? mmap32_rnd_bits : mmap64_rnd_bits);
+	return arch_rnd(current, mmap_is_ia32() ? mmap32_rnd_bits : mmap64_rnd_bits);
 }
 
-static unsigned long mmap_base(unsigned long rnd, unsigned long task_size,
+static unsigned long mmap_base(struct task_struct *tsk,
+			       unsigned long rnd, unsigned long task_size,
 			       const struct rlimit *rlim_stack)
 {
 	unsigned long gap = rlim_stack->rlim_cur;
-	unsigned long pad = stack_maxrandom_size(task_size) + stack_guard_gap;
+	unsigned long pad = stack_maxrandom_size(tsk, task_size) + stack_guard_gap;
 
 	/* Values close to RLIM_INFINITY can overflow. */
 	if (gap + pad > gap)
@@ -108,26 +110,27 @@ static unsigned long mmap_legacy_base(unsigned long rnd,
  * This function, called very early during the creation of a new
  * process VM image, sets up which VM layout function to use:
  */
-static void arch_pick_mmap_base(unsigned long *base, unsigned long *legacy_base,
+static void arch_pick_mmap_base(struct task_struct *tsk, unsigned long *base, unsigned long *legacy_base,
 		unsigned long random_factor, unsigned long task_size,
 		const struct rlimit *rlim_stack)
 {
 	*legacy_base = mmap_legacy_base(random_factor, task_size);
-	if (mmap_is_legacy())
+	if (mmap_is_legacy(tsk))
 		*base = *legacy_base;
 	else
-		*base = mmap_base(random_factor, task_size, rlim_stack);
+		*base = mmap_base(tsk, random_factor, task_size, rlim_stack);
 }
 
-void arch_pick_mmap_layout(struct mm_struct *mm, const struct rlimit *rlim_stack)
+void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
+			   const struct rlimit *rlim_stack)
 {
-	if (mmap_is_legacy())
+	if (mmap_is_legacy(tsk))
 		mm_flags_clear(MMF_TOPDOWN, mm);
 	else
 		mm_flags_set(MMF_TOPDOWN, mm);
 
-	arch_pick_mmap_base(&mm->mmap_base, &mm->mmap_legacy_base,
-			arch_rnd(mmap64_rnd_bits), task_size_64bit(0),
+	arch_pick_mmap_base(tsk, &mm->mmap_base, &mm->mmap_legacy_base,
+			arch_rnd(tsk, mmap64_rnd_bits), task_size_64bit(0),
 			rlim_stack);
 
 #ifdef CONFIG_HAVE_ARCH_COMPAT_MMAP_BASES
@@ -137,8 +140,8 @@ void arch_pick_mmap_layout(struct mm_struct *mm, const struct rlimit *rlim_stack
 	 * applications and 32bit applications. The 64bit syscall uses
 	 * mmap_base, the compat syscall uses mmap_compat_base.
 	 */
-	arch_pick_mmap_base(&mm->mmap_compat_base, &mm->mmap_compat_legacy_base,
-			arch_rnd(mmap32_rnd_bits), task_size_32bit(),
+	arch_pick_mmap_base(tsk, &mm->mmap_compat_base, &mm->mmap_compat_legacy_base,
+			arch_rnd(tsk, mmap32_rnd_bits), task_size_32bit(),
 			rlim_stack);
 #endif
 }

@@ -41,7 +41,7 @@ int kunit_attach_mm(void)
 	mm->task_size = TASK_SIZE;
 
 	/* Make sure we can allocate new VMAs. */
-	arch_pick_mmap_layout(mm, &current->signal->rlim[RLIMIT_STACK]);
+	arch_pick_mmap_layout(mm, current, &current->signal->rlim[RLIMIT_STACK]);
 
 	/* Attach the mm. It will be cleaned up when the process dies. */
 	kthread_use_mm(mm);

@@ -410,9 +410,9 @@ unsigned long arch_mmap_rnd(void)
 	return rnd << PAGE_SHIFT;
 }
 
-static int mmap_is_legacy(const struct rlimit *rlim_stack)
+static int mmap_is_legacy(struct task_struct *tsk, const struct rlimit *rlim_stack)
 {
-	if (current->personality & ADDR_COMPAT_LAYOUT)
+	if (tsk->personality & ADDR_COMPAT_LAYOUT)
 		return 1;
 
 	/* On parisc the stack always grows up - so a unlimited stack should
@@ -431,7 +431,8 @@ static int mmap_is_legacy(const struct rlimit *rlim_stack)
 #define MIN_GAP		(SZ_128M)
 #define MAX_GAP		(STACK_TOP / 6 * 5)
 
-static unsigned long mmap_base(const unsigned long rnd, const struct rlimit *rlim_stack)
+static unsigned long mmap_base(struct task_struct *tsk, const unsigned long rnd,
+			       const struct rlimit *rlim_stack)
 {
 #ifdef CONFIG_STACK_GROWSUP
 	/*
@@ -446,7 +447,7 @@ static unsigned long mmap_base(const unsigned long rnd, const struct rlimit *rli
 	unsigned long pad = stack_guard_gap;
 
 	/* Account for stack randomization if necessary */
-	if (current->flags & PF_RANDOMIZE)
+	if (tsk->flags & PF_RANDOMIZE)
 		pad += (STACK_RND_MASK << PAGE_SHIFT);
 
 	/* Values close to RLIM_INFINITY can overflow. */
@@ -462,23 +463,25 @@ static unsigned long mmap_base(const unsigned long rnd, const struct rlimit *rli
 #endif
 }
 
-void arch_pick_mmap_layout(struct mm_struct *mm, const struct rlimit *rlim_stack)
+void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
+			   const struct rlimit *rlim_stack)
 {
 	unsigned long random_factor = 0UL;
 
-	if (current->flags & PF_RANDOMIZE)
+	if (tsk->flags & PF_RANDOMIZE)
 		random_factor = arch_mmap_rnd();
 
-	if (mmap_is_legacy(rlim_stack)) {
+	if (mmap_is_legacy(tsk, rlim_stack)) {
 		mm->mmap_base = TASK_UNMAPPED_BASE + random_factor;
 		mm_flags_clear(MMF_TOPDOWN, mm);
 	} else {
-		mm->mmap_base = mmap_base(random_factor, rlim_stack);
+		mm->mmap_base = mmap_base(tsk, random_factor, rlim_stack);
 		mm_flags_set(MMF_TOPDOWN, mm);
 	}
 }
 #elif defined(CONFIG_MMU) && !defined(HAVE_ARCH_PICK_MMAP_LAYOUT)
-void arch_pick_mmap_layout(struct mm_struct *mm, const struct rlimit *rlim_stack)
+void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
+			   const struct rlimit *rlim_stack)
 {
 	mm->mmap_base = TASK_UNMAPPED_BASE;
 	mm_flags_clear(MMF_TOPDOWN, mm);
