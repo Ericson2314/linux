@@ -99,6 +99,8 @@ What phase 2 adds on top of Li Chen's builder:
   either sharing the creator's namespace or a new one, and starting fails
   if it chose neither.
   Each type moves to a "none" default once support for it lands.
+  This is the forward-compatibility rule: a later "none" default only
+  affects calls that used to fail, so no working caller changes behaviour.
 - PID in particular needs no "none" state for now: the spawner must choose
   the creator's namespace or a new child one, with the child as PID 1, and
   must choose before start.
