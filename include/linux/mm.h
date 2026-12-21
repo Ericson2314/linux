@@ -4543,7 +4543,8 @@ struct vm_unmapped_area_info {
 	unsigned long start_gap;
 };
 
-extern unsigned long vm_unmapped_area(struct vm_unmapped_area_info *info);
+extern unsigned long vm_unmapped_area(struct mm_struct *mm,
+				      struct vm_unmapped_area_info *info);
 
 /* truncate.c */
 void truncate_inode_pages(struct address_space *mapping, loff_t lstart);

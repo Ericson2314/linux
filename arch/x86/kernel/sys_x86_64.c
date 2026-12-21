@@ -167,7 +167,7 @@ arch_get_unmapped_area(struct file *filp, unsigned long addr, unsigned long len,
 		info.align_offset += get_align_bits(filp);
 	}
 
-	return vm_unmapped_area(&info);
+	return vm_unmapped_area(current->mm, &info);
 }
 
 unsigned long
@@ -231,7 +231,7 @@ get_unmapped_area:
 		info.align_mask = get_align_mask(filp);
 		info.align_offset += get_align_bits(filp);
 	}
-	addr = vm_unmapped_area(&info);
+	addr = vm_unmapped_area(current->mm, &info);
 	if (!(addr & ~PAGE_MASK))
 		return addr;
 	VM_BUG_ON(addr != -ENOMEM);

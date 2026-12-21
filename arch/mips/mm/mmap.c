@@ -83,7 +83,7 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 		info.flags = VM_UNMAPPED_AREA_TOPDOWN;
 		info.low_limit = PAGE_SIZE;
 		info.high_limit = mm->mmap_base;
-		addr = vm_unmapped_area(&info);
+		addr = vm_unmapped_area(current->mm, &info);
 
 		if (!(addr & ~PAGE_MASK))
 			return addr;
@@ -98,7 +98,7 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 
 	info.low_limit = mm->mmap_base;
 	info.high_limit = TASK_SIZE;
-	return vm_unmapped_area(&info);
+	return vm_unmapped_area(current->mm, &info);
 }
 
 unsigned long arch_get_unmapped_area(struct file *filp, unsigned long addr0,

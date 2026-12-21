@@ -68,5 +68,5 @@ arch_get_unmapped_area(struct file *filp, unsigned long addr,
 	}
 
 	info.align_mask = do_align ? (PAGE_MASK & (SHMLBA - 1)) : 0;
-	return vm_unmapped_area(&info);
+	return vm_unmapped_area(current->mm, &info);
 }

@@ -1205,7 +1205,7 @@ arch_get_unmapped_area_1(struct file *filp, unsigned long addr,
 	info.high_limit = limit;
 	if (filp && is_file_hugepages(filp))
 		info.align_mask = huge_page_mask_align(filp);
-	return vm_unmapped_area(&info);
+	return vm_unmapped_area(current->mm, &info);
 }
 
 unsigned long
