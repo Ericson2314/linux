@@ -40,6 +40,7 @@ Links:
 
 - Branch: <https://github.com/Ericson2314/linux/tree/null-mount-namespace>
 - Commits: <https://github.com/Ericson2314/linux/compare/c44104f3642d...null-mount-namespace>
+- Man page: <https://github.com/Ericson2314/linux-man-pages/commits/setns-null-ns> (`setns.2`; fork of the stale `mkerrisk/man-pages` mirror, upstream is kernel.org)
 - Discussion: "[RFC] Null Namespaces" on LKML, <https://lore.kernel.org/all/a49ce818-f38d-41b0-bbf7-80b8aad998b1@app.fastmail.com/>
   (last message: Christian Brauner, 2026-07-24, agreeing that failfs cannot be mounted on)
 - FreeBSD counterpart: <https://reviews.freebsd.org/D58688>
