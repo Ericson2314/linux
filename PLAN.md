@@ -120,6 +120,14 @@ Steps:
    `vm_brk_flags`, `do_mmap`, `mmap_region`, and the per-architecture
    `arch_setup_additional_pages` (about 30), keeping the old names as
    wrappers.
+   Target of the mapping core (decided 2026-12-21, option A): `(mm, task,
+   compat)`. Syscalls pass `(current->mm, current, in_32bit_syscall())`;
+   exec and `LOAD` pass the new mm, the target task and its ABI. So the
+   builder creates its embryo task (unscheduled) at creation, as FreeBSD's
+   `pdrfork(RFEMBRYO)` does, and `SET_RLIMIT`, `SET_PERSONALITY` and
+   `SET_ABI` write into that task instead of shadow state.
+   Tree-wide: the `->get_unmapped_area` file operations (about 30) take
+   the target too.
 5. `binfmt_misc` and `open_exec`: look up the instance from the bprm's
    credentials, resolve interpreters against an explicit `fs_struct`, and
    install the execfd into a given files table (`replace_fd_in()`).
