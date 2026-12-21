@@ -136,6 +136,7 @@ do {						\
 
 #define ELF_PLATFORM	(utsname()->machine)
 #define set_personality_64bit()	do { } while (0)
+#define task_set_personality_64bit(tsk)	do { } while (0)
 
 #else /* CONFIG_X86_32 */
 
@@ -172,6 +173,7 @@ void compat_start_thread(struct pt_regs *regs, u32 new_ip, u32 new_sp, bool x32)
 #define COMPAT_START_THREAD(ex, regs, new_ip, new_sp)	\
 	compat_start_thread(regs, new_ip, new_sp, ex->e_machine == EM_X86_64)
 
+void task_set_personality_ia32(struct task_struct *tsk, bool x32);
 void set_personality_ia32(bool);
 #define COMPAT_SET_PERSONALITY(ex)			\
 	set_personality_ia32((ex).e_machine == EM_X86_64)
@@ -217,6 +219,7 @@ do {								\
 
 /* I'm not sure if we can use '-' here */
 #define ELF_PLATFORM       ("x86_64")
+extern void task_set_personality_64bit(struct task_struct *tsk);
 extern void set_personality_64bit(void);
 extern int force_personality32;
 

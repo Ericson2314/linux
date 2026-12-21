@@ -713,32 +713,32 @@ __switch_to(struct task_struct *prev_p, struct task_struct *next_p)
 	return prev_p;
 }
 
-void set_personality_64bit(void)
+void task_set_personality_64bit(struct task_struct *tsk)
 {
 	/* inherit personality from parent */
 
 	/* Make sure to be in 64bit mode */
-	clear_thread_flag(TIF_ADDR32);
+	clear_tsk_thread_flag(tsk, TIF_ADDR32);
 	/* Pretend that this comes from a 64bit execve */
-	task_pt_regs(current)->orig_ax = __NR_execve;
-	current_thread_info()->status &= ~TS_COMPAT;
-	if (current->mm)
-		__set_bit(MM_CONTEXT_HAS_VSYSCALL, &current->mm->context.flags);
+	task_pt_regs(tsk)->orig_ax = __NR_execve;
+	task_thread_info(tsk)->status &= ~TS_COMPAT;
+	if (tsk->mm)
+		__set_bit(MM_CONTEXT_HAS_VSYSCALL, &tsk->mm->context.flags);
 
 	/* TBD: overwrites user setup. Should have two bits.
 	   But 64bit processes have always behaved this way,
 	   so it's not too bad. The main problem is just that
 	   32bit children are affected again. */
-	current->personality &= ~READ_IMPLIES_EXEC;
+	tsk->personality &= ~READ_IMPLIES_EXEC;
 }
 
-static void __set_personality_x32(void)
+static void __set_personality_x32(struct task_struct *tsk)
 {
 #ifdef CONFIG_X86_X32_ABI
-	if (current->mm)
-		current->mm->context.flags = 0;
+	if (tsk->mm)
+		tsk->mm->context.flags = 0;
 
-	current->personality &= ~READ_IMPLIES_EXEC;
+	tsk->personality &= ~READ_IMPLIES_EXEC;
 	/*
 	 * in_32bit_syscall() uses the presence of the x32 syscall bit
 	 * flag to determine compat status.  The x86 mmap() code relies on
@@ -747,38 +747,49 @@ static void __set_personality_x32(void)
 	 *
 	 * Pretend to come from a x32 execve.
 	 */
-	task_pt_regs(current)->orig_ax = __NR_x32_execve | __X32_SYSCALL_BIT;
-	current_thread_info()->status &= ~TS_COMPAT;
+	task_pt_regs(tsk)->orig_ax = __NR_x32_execve | __X32_SYSCALL_BIT;
+	task_thread_info(tsk)->status &= ~TS_COMPAT;
 #endif
 }
 
-static void __set_personality_ia32(void)
+static void __set_personality_ia32(struct task_struct *tsk)
 {
 #ifdef CONFIG_IA32_EMULATION
-	if (current->mm) {
+	if (tsk->mm) {
 		/*
 		 * uprobes applied to this MM need to know this and
 		 * cannot use user_64bit_mode() at that time.
 		 */
-		__set_bit(MM_CONTEXT_UPROBE_IA32, &current->mm->context.flags);
+		__set_bit(MM_CONTEXT_UPROBE_IA32, &tsk->mm->context.flags);
 	}
 
-	current->personality |= force_personality32;
+	tsk->personality |= force_personality32;
 	/* Prepare the first "return" to user space */
-	task_pt_regs(current)->orig_ax = __NR_ia32_execve;
-	current_thread_info()->status |= TS_COMPAT;
+	task_pt_regs(tsk)->orig_ax = __NR_ia32_execve;
+	task_thread_info(tsk)->status |= TS_COMPAT;
 #endif
+}
+
+void task_set_personality_ia32(struct task_struct *tsk, bool x32)
+{
+	/* Make sure to be in 32bit mode */
+	set_tsk_thread_flag(tsk, TIF_ADDR32);
+
+	if (x32)
+		__set_personality_x32(tsk);
+	else
+		__set_personality_ia32(tsk);
+}
+EXPORT_SYMBOL_GPL(task_set_personality_ia32);
+
+void set_personality_64bit(void)
+{
+	task_set_personality_64bit(current);
 }
 
 void set_personality_ia32(bool x32)
 {
-	/* Make sure to be in 32bit mode */
-	set_thread_flag(TIF_ADDR32);
-
-	if (x32)
-		__set_personality_x32();
-	else
-		__set_personality_ia32();
+	task_set_personality_ia32(current, x32);
 }
 EXPORT_SYMBOL_GPL(set_personality_ia32);
 
