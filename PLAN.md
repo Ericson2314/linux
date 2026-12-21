@@ -29,14 +29,18 @@ A first version of phase 2 and of the Nix consumer works end to end in a
 VM.
 Nothing of it is reviewed or sent.
 
-Kernel: branch `spawn-builder` (worktree `3`), WIP commits on top of
-phase 1, tested in QEMU (selftests `pidfd_builder_test` 23/23, plus
+Kernel: branch `spawn` (worktree `4`), a reviewable series on top of
+phase 1: Li Chen's taskless-pidfd patches first, then refactors of
+existing code (cred, fs, nsproxy, seccomp, fork, exec, rlimit) so the
+builder mostly calls it, then the builder and its selftests.
+The first prototype is on `spawn-builder`.
+The series is tested in QEMU (selftests `pidfd_builder_test` 27/27, plus
 null_mntns, failfs, clone3 and the pidfd suites).
 
 - `pidfd_open(0, PIDFD_EMPTY)` returns a builder; `pidfd_config(fd, cmd,
   arg, size)` (syscall 473, one small versioned struct per command)
   configures it; `PIDFD_CONFIG_RUN` creates the process and returns its
-  pidfd.
+  pid.
   Only a few pieces are taken from Li Chen's series; the design differs.
 - The builder holds real kernel state (fd table, fs_struct, nsproxy,
   cred); configuration is checked as if the new process did it to itself.
@@ -47,10 +51,9 @@ null_mntns, failfs, clone3 and the pidfd suites).
 - Commands: fds, root, cwd, namespaces (share/new, and an nsfs fd to set a
   new one up from outside), ids, rlimits, setsid, no_new_privs,
   die-with-parent, seccomp filter, personality.
-- Deviations to revisit: the builder fd and the pidfd are two fds (one
-  fd needs Li Chen's taskless pidfd pieces); new user namespaces and
-  cgroup placement are not supported yet; nothing hides the child
-  between creation and exec.
+- The builder fd becomes the child's pidfd; run returns its pid.
+- Not supported yet: new user namespaces and cgroup placement; nothing
+  hides the child between creation and exec.
 
 Nix: branch `freebsd-no-fork-explore` (local commits, not pushed).
 
