@@ -100,18 +100,19 @@ void vma_set_page_prot(struct vm_area_struct *vma)
  *
  * Return: 0 on success.
  */
-static int check_brk_limits(unsigned long addr, unsigned long len)
+static int check_brk_limits(struct mm_struct *mm, struct task_struct *tsk,
+			    unsigned long addr, unsigned long len)
 {
-	const struct mm_struct *mm = current->mm;
 	const bool is_def_locked =
 		vma_flags_test(&mm->def_vma_flags, VMA_LOCKED_BIT);
 	unsigned long mapped_addr;
 
-	mapped_addr = get_unmapped_area(NULL, addr, len, 0, MAP_FIXED);
+	mapped_addr = __get_unmapped_area(NULL, mm, tsk, addr, len, 0, MAP_FIXED,
+					  EMPTY_VMA_FLAGS);
 	if (IS_ERR_VALUE(mapped_addr))
 		return mapped_addr;
 
-	return mlock_future_ok(mm, is_def_locked, len) ? 0 : -EAGAIN;
+	return task_mlock_future_ok(tsk, mm, is_def_locked, len) ? 0 : -EAGAIN;
 }
 
 SYSCALL_DEFINE1(brk, unsigned long, brk)
@@ -179,7 +180,7 @@ SYSCALL_DEFINE1(brk, unsigned long, brk)
 		goto success_unlocked;
 	}
 
-	if (check_brk_limits(oldbrk, newbrk - oldbrk))
+	if (check_brk_limits(mm, current, oldbrk, newbrk - oldbrk))
 		goto out;
 
 	/*
@@ -1111,16 +1112,21 @@ int do_munmap(struct mm_struct *mm, unsigned long start, size_t len,
 	return do_vmi_munmap(&vmi, mm, start, len, uf, false);
 }
 
+int vm_munmap_mm(struct mm_struct *mm, unsigned long start, size_t len)
+{
+	return __vm_munmap(mm, start, len, false);
+}
+
 int vm_munmap(unsigned long start, size_t len)
 {
-	return __vm_munmap(start, len, false);
+	return vm_munmap_mm(current->mm, start, len);
 }
 EXPORT_SYMBOL(vm_munmap);
 
 SYSCALL_DEFINE2(munmap, unsigned long, addr, size_t, len)
 {
 	addr = untagged_addr(addr);
-	return __vm_munmap(addr, len, true);
+	return __vm_munmap(current->mm, addr, len, true);
 }
 
 
@@ -1246,11 +1252,11 @@ out:
 	return ret;
 }
 
-int vm_brk_flags(unsigned long addr, unsigned long request, bool is_exec)
+int vm_brk_flags_mm(struct mm_struct *mm, struct task_struct *tsk,
+		    unsigned long addr, unsigned long request, bool is_exec)
 {
 	const vma_flags_t vma_flags = is_exec ?
 		mk_vma_flags(VMA_EXEC_BIT) : EMPTY_VMA_FLAGS;
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma = NULL;
 	unsigned long len;
 	int ret;
@@ -1267,7 +1273,7 @@ int vm_brk_flags(unsigned long addr, unsigned long request, bool is_exec)
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
 
-	ret = check_brk_limits(addr, len);
+	ret = check_brk_limits(mm, tsk, addr, len);
 	if (ret)
 		goto limits_failed;
 
@@ -1276,18 +1282,23 @@ int vm_brk_flags(unsigned long addr, unsigned long request, bool is_exec)
 		goto munmap_failed;
 
 	vma = vma_prev(&vmi);
-	ret = do_brk_flags(mm, current, &vmi, vma, addr, len, vma_flags);
+	ret = do_brk_flags(mm, tsk, &vmi, vma, addr, len, vma_flags);
 	populate = vma_flags_test(&mm->def_vma_flags, VMA_LOCKED_BIT);
 	mmap_write_unlock(mm);
 	userfaultfd_unmap_complete(mm, &uf);
 	if (populate && !ret)
-		mm_populate(addr, len);
+		mm_populate_mm(mm, addr, len);
 	return ret;
 
 munmap_failed:
 limits_failed:
 	mmap_write_unlock(mm);
 	return ret;
+}
+
+int vm_brk_flags(unsigned long addr, unsigned long request, bool is_exec)
+{
+	return vm_brk_flags_mm(current->mm, current, addr, request, is_exec);
 }
 
 static

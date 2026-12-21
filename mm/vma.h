@@ -809,7 +809,8 @@ int expand_upwards(struct vm_area_struct *vma, unsigned long address);
 
 int expand_downwards(struct vm_area_struct *vma, unsigned long address);
 
-int __vm_munmap(unsigned long start, size_t len, bool unlock);
+int __vm_munmap(struct mm_struct *mm, unsigned long start, size_t len,
+		bool unlock);
 
 int insert_vm_struct(struct mm_struct *mm, struct vm_area_struct *vma);
 

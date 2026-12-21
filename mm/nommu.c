@@ -1529,15 +1529,19 @@ erase_whole_vma:
 	return ret;
 }
 
-int vm_munmap(unsigned long addr, size_t len)
+int vm_munmap_mm(struct mm_struct *mm, unsigned long addr, size_t len)
 {
-	struct mm_struct *mm = current->mm;
 	int ret;
 
 	mmap_write_lock(mm);
 	ret = do_munmap(mm, addr, len, NULL);
 	mmap_write_unlock(mm);
 	return ret;
+}
+
+int vm_munmap(unsigned long addr, size_t len)
+{
+	return vm_munmap_mm(current->mm, addr, len);
 }
 EXPORT_SYMBOL(vm_munmap);
 

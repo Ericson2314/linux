@@ -645,7 +645,7 @@ static __must_check int do_mlock(unsigned long start, size_t len,
 	if (error)
 		return error;
 
-	error = __mm_populate(start, len, 0);
+	error = __mm_populate(current->mm, start, len, 0);
 	if (error)
 		return __mlock_posix_error_return(error);
 	return 0;

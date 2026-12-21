@@ -1227,6 +1227,10 @@ static inline int unmap_poisoned_folio(struct folio *folio, unsigned long pfn, b
 }
 #endif
 
+extern unsigned long __must_check vm_mmap_pgoff_mm(struct mm_struct *mm,
+	struct task_struct *tsk, struct file *file, unsigned long addr,
+	unsigned long len, unsigned long prot, unsigned long flag,
+	unsigned long pgoff);
 extern unsigned long  __must_check vm_mmap_pgoff(struct file *, unsigned long,
         unsigned long, unsigned long,
         unsigned long, unsigned long);

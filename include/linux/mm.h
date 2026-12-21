@@ -4518,16 +4518,22 @@ extern int do_munmap(struct mm_struct *, unsigned long, size_t,
 extern int do_madvise(struct mm_struct *mm, unsigned long start, size_t len_in, int behavior);
 
 #ifdef CONFIG_MMU
-extern int __mm_populate(unsigned long addr, unsigned long len,
-			 int ignore_errors);
-static inline void mm_populate(unsigned long addr, unsigned long len)
+extern int __mm_populate(struct mm_struct *mm, unsigned long addr,
+			 unsigned long len, int ignore_errors);
+static inline void mm_populate_mm(struct mm_struct *mm, unsigned long addr,
+				  unsigned long len)
 {
 	/* Ignore errors */
-	(void) __mm_populate(addr, len, 1);
+	(void) __mm_populate(mm, addr, len, 1);
 }
 #else
-static inline void mm_populate(unsigned long addr, unsigned long len) {}
+static inline void mm_populate_mm(struct mm_struct *mm, unsigned long addr,
+				  unsigned long len) {}
 #endif
+static inline void mm_populate(unsigned long addr, unsigned long len)
+{
+	mm_populate_mm(current->mm, addr, len);
+}
 
 /* This takes the mm semaphore itself */
 int __must_check vm_brk_flags(unsigned long addr, unsigned long request, bool is_exec);
@@ -4535,6 +4541,14 @@ int vm_munmap(unsigned long start, size_t len);
 unsigned long __must_check vm_mmap(struct file *file, unsigned long addr,
 		unsigned long len, unsigned long prot,
 		unsigned long flag, unsigned long offset);
+/* As above, into a given mm for a given task. */
+int __must_check vm_brk_flags_mm(struct mm_struct *mm, struct task_struct *tsk,
+		unsigned long addr, unsigned long request, bool is_exec);
+int vm_munmap_mm(struct mm_struct *mm, unsigned long start, size_t len);
+unsigned long __must_check vm_mmap_mm(struct mm_struct *mm,
+		struct task_struct *tsk, struct file *file, unsigned long addr,
+		unsigned long len, unsigned long prot, unsigned long flag,
+		unsigned long offset);
 unsigned long __must_check vm_mmap_shadow_stack(unsigned long addr,
 		unsigned long len, unsigned long flags);
 
