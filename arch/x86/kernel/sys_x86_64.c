@@ -26,15 +26,15 @@
 /*
  * Align a virtual address to avoid aliasing in the I$ on AMD F15h.
  */
-static unsigned long get_align_mask(struct file *filp)
+static unsigned long get_align_mask(struct task_struct *tsk, struct file *filp)
 {
 	if (filp && is_file_hugepages(filp))
 		return huge_page_mask_align(filp);
 	/* handle 32- and 64-bit case with a single conditional */
-	if (va_align.flags < 0 || !(va_align.flags & (2 - mmap_is_ia32())))
+	if (va_align.flags < 0 || !(va_align.flags & (2 - task_mmap_is_ia32(tsk))))
 		return 0;
 
-	if (!(current->flags & PF_RANDOMIZE))
+	if (!(tsk->flags & PF_RANDOMIZE))
 		return 0;
 
 	return va_align.mask;
@@ -50,7 +50,7 @@ static unsigned long get_align_mask(struct file *filp)
  * value before calling vm_unmapped_area() or ORed directly to the
  * address.
  */
-static unsigned long get_align_bits(struct file *filp)
+static unsigned long get_align_bits(struct task_struct *tsk, struct file *filp)
 {
 	/*
 	 * va_align.bits is smaller than the huge page size and will
@@ -59,7 +59,7 @@ static unsigned long get_align_bits(struct file *filp)
 	if (is_file_hugepages(filp))
 		return 0;
 
-	return va_align.bits & get_align_mask(filp);
+	return va_align.bits & get_align_mask(tsk, filp);
 }
 
 static int __init control_va_addr_alignment(char *str)
@@ -96,10 +96,11 @@ SYSCALL_DEFINE6(mmap, unsigned long, addr, unsigned long, len,
 	return ksys_mmap_pgoff(addr, len, prot, flags, fd, off >> PAGE_SHIFT);
 }
 
-static void find_start_end(unsigned long addr, unsigned long flags,
+static void find_start_end(struct mm_struct *mm, struct task_struct *tsk,
+		unsigned long addr, unsigned long flags,
 		unsigned long *begin, unsigned long *end)
 {
-	if (!in_32bit_syscall() && (flags & MAP_32BIT)) {
+	if (!task_in_32bit_syscall(tsk) && (flags & MAP_32BIT)) {
 		/* This is usually used needed to map code in small
 		   model, so it needs to be in the first 31bit. Limit
 		   it to that.  This means we need to move the
@@ -109,14 +110,14 @@ static void find_start_end(unsigned long addr, unsigned long flags,
 		   of playground for now. -AK */
 		*begin = 0x40000000;
 		*end = 0x80000000;
-		if (current->flags & PF_RANDOMIZE) {
+		if (tsk->flags & PF_RANDOMIZE) {
 			*begin = randomize_page(*begin, 0x02000000);
 		}
 		return;
 	}
 
-	*begin	= get_mmap_base(1);
-	if (in_32bit_syscall())
+	*begin	= task_get_mmap_base(mm, tsk, 1);
+	if (task_in_32bit_syscall(tsk))
 		*end = task_size_32bit();
 	else
 		*end = task_size_64bit(addr > DEFAULT_MAP_WINDOW);
@@ -142,7 +143,7 @@ arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
 	if (flags & MAP_FIXED)
 		return addr;
 
-	find_start_end(addr, flags, &begin, &end);
+	find_start_end(mm, tsk, addr, flags, &begin, &end);
 
 	if (len > end)
 		return -ENOMEM;
@@ -163,8 +164,8 @@ arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
 		info.start_gap = stack_guard_placement(vm_flags);
 	}
 	if (filp) {
-		info.align_mask = get_align_mask(filp);
-		info.align_offset += get_align_bits(filp);
+		info.align_mask = get_align_mask(tsk, filp);
+		info.align_offset += get_align_bits(tsk, filp);
 	}
 
 	return vm_unmapped_area(mm, &info);
@@ -181,7 +182,7 @@ arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 	struct vm_unmapped_area_info info = {};
 
 	/* requested length too big for entire address space */
-	if (len > TASK_SIZE)
+	if (len > TASK_SIZE_OF(tsk))
 		return -ENOMEM;
 
 	/* No address checking. See comment at mmap_address_hint_valid() */
@@ -189,13 +190,13 @@ arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 		return addr;
 
 	/* for MAP_32BIT mappings we force the legacy mmap base */
-	if (!in_32bit_syscall() && (flags & MAP_32BIT))
+	if (!task_in_32bit_syscall(tsk) && (flags & MAP_32BIT))
 		goto bottomup;
 
 	/* requesting a specific address */
 	if (addr) {
 		addr &= PAGE_MASK;
-		if (!mmap_address_hint_valid(addr, len))
+		if (!task_mmap_address_hint_valid(tsk, addr, len))
 			goto get_unmapped_area;
 
 		vma = find_vma(mm, addr);
@@ -206,12 +207,12 @@ get_unmapped_area:
 
 	info.flags = VM_UNMAPPED_AREA_TOPDOWN;
 	info.length = len;
-	if (!in_32bit_syscall() && (flags & MAP_ABOVE4G))
+	if (!task_in_32bit_syscall(tsk) && (flags & MAP_ABOVE4G))
 		info.low_limit = SZ_4G;
 	else
 		info.low_limit = PAGE_SIZE;
 
-	info.high_limit = get_mmap_base(0);
+	info.high_limit = task_get_mmap_base(mm, tsk, 0);
 	if (!(filp && is_file_hugepages(filp))) {
 		info.start_gap = stack_guard_placement(vm_flags);
 		info.align_offset = pgoff << PAGE_SHIFT;
@@ -221,15 +222,15 @@ get_unmapped_area:
 	 * If hint address is above DEFAULT_MAP_WINDOW, look for unmapped area
 	 * in the full address space.
 	 *
-	 * !in_32bit_syscall() check to avoid high addresses for x32
+	 * !task_in_32bit_syscall() check to avoid high addresses for x32
 	 * (and make it no op on native i386).
 	 */
-	if (addr > DEFAULT_MAP_WINDOW && !in_32bit_syscall())
+	if (addr > DEFAULT_MAP_WINDOW && !task_in_32bit_syscall(tsk))
 		info.high_limit += TASK_SIZE_MAX - DEFAULT_MAP_WINDOW;
 
 	if (filp) {
-		info.align_mask = get_align_mask(filp);
-		info.align_offset += get_align_bits(filp);
+		info.align_mask = get_align_mask(tsk, filp);
+		info.align_offset += get_align_bits(tsk, filp);
 	}
 	addr = vm_unmapped_area(mm, &info);
 	if (!(addr & ~PAGE_MASK))

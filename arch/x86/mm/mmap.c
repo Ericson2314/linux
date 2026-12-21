@@ -146,17 +146,21 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 #endif
 }
 
-unsigned long get_mmap_base(int is_legacy)
+unsigned long task_get_mmap_base(struct mm_struct *mm, struct task_struct *tsk,
+				 int is_legacy)
 {
-	struct mm_struct *mm = current->mm;
-
 #ifdef CONFIG_HAVE_ARCH_COMPAT_MMAP_BASES
-	if (in_32bit_syscall()) {
+	if (task_in_32bit_syscall(tsk)) {
 		return is_legacy ? mm->mmap_compat_legacy_base
 				 : mm->mmap_compat_base;
 	}
 #endif
 	return is_legacy ? mm->mmap_legacy_base : mm->mmap_base;
+}
+
+unsigned long get_mmap_base(int is_legacy)
+{
+	return task_get_mmap_base(current->mm, current, is_legacy);
 }
 
 /**
@@ -197,12 +201,18 @@ unsigned long get_mmap_base(int is_legacy)
  * the failure of such a fixed mapping request, so the restriction is not
  * applied.
  */
-bool mmap_address_hint_valid(unsigned long addr, unsigned long len)
+bool task_mmap_address_hint_valid(struct task_struct *tsk, unsigned long addr,
+				  unsigned long len)
 {
-	if (TASK_SIZE - len < addr)
+	if (TASK_SIZE_OF(tsk) - len < addr)
 		return false;
 
 	return (addr > DEFAULT_MAP_WINDOW) == (addr + len > DEFAULT_MAP_WINDOW);
+}
+
+bool mmap_address_hint_valid(unsigned long addr, unsigned long len)
+{
+	return task_mmap_address_hint_valid(current, addr, len);
 }
 
 /* Can we access it for direct reading/writing? Must be RAM: */

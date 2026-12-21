@@ -219,9 +219,12 @@ static inline int arch_within_stack_frames(const void * const stack,
 
 #ifdef CONFIG_X86_32
 #define in_ia32_syscall() true
+#define task_in_ia32_syscall(t) true
 #else
 #define in_ia32_syscall() (IS_ENABLED(CONFIG_IA32_EMULATION) && \
 			   current_thread_info()->status & TS_COMPAT)
+#define task_in_ia32_syscall(t) (IS_ENABLED(CONFIG_IA32_EMULATION) && \
+				 task_thread_info(t)->status & TS_COMPAT)
 #endif
 
 extern void arch_setup_new_exec(void);

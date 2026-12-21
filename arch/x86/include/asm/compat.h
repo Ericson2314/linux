@@ -80,13 +80,27 @@ struct compat_statfs {
 	(!!(task_pt_regs(current)->orig_ax & __X32_SYSCALL_BIT))
 #endif
 
-static inline bool in_x32_syscall(void)
+static inline bool task_in_x32_syscall(struct task_struct *t)
 {
 #ifdef CONFIG_X86_X32_ABI
-	if (task_pt_regs(current)->orig_ax & __X32_SYSCALL_BIT)
+	if (task_pt_regs(t)->orig_ax & __X32_SYSCALL_BIT)
 		return true;
 #endif
 	return false;
+}
+
+static inline bool in_x32_syscall(void)
+{
+	return task_in_x32_syscall(current);
+}
+
+/*
+ * Whether  is in a 32-bit syscall. For a task being set up by exec or as
+ * an embryo, that is the ABI it was given by task_set_personality_*().
+ */
+static inline bool task_in_32bit_syscall(struct task_struct *t)
+{
+	return task_in_ia32_syscall(t) || task_in_x32_syscall(t);
 }
 
 static inline bool in_32bit_syscall(void)

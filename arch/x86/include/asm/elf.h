@@ -304,16 +304,25 @@ do {									\
 /*
  * True on X86_32 or when emulating IA32 on X86_64
  */
-static inline int mmap_is_ia32(void)
+static inline int task_mmap_is_ia32(struct task_struct *t)
 {
 	return IS_ENABLED(CONFIG_X86_32) ||
 	       (IS_ENABLED(CONFIG_COMPAT) &&
-		test_thread_flag(TIF_ADDR32));
+		test_tsk_thread_flag(t, TIF_ADDR32));
+}
+
+static inline int mmap_is_ia32(void)
+{
+	return task_mmap_is_ia32(current);
 }
 
 extern unsigned long task_size_32bit(void);
 extern unsigned long task_size_64bit(int full_addr_space);
+extern unsigned long task_get_mmap_base(struct mm_struct *mm,
+					struct task_struct *tsk, int is_legacy);
 extern unsigned long get_mmap_base(int is_legacy);
+extern bool task_mmap_address_hint_valid(struct task_struct *tsk,
+					 unsigned long addr, unsigned long len);
 extern bool mmap_address_hint_valid(unsigned long addr, unsigned long len);
 extern unsigned long get_sigframe_size(void);
 
