@@ -1211,6 +1211,42 @@ static void exec_set_comm(struct task_struct *me, struct linux_binprm *bprm)
 }
 
 /*
+ * Install the credentials @bprm computed in @me, which must be current.
+ */
+static int exec_commit_creds(struct task_struct *me, struct linux_binprm *bprm)
+{
+	int retval;
+
+	retval = set_cred_ucounts(bprm->cred);
+	if (retval < 0)
+		return retval;
+
+	/*
+	 * install the new credentials for this executable
+	 */
+	security_bprm_committing_creds(bprm);
+
+	commit_creds(bprm->cred);
+	bprm->cred = NULL;
+
+	/*
+	 * Disable monitoring for regular users
+	 * when executing setuid binaries. Must
+	 * wait until new credentials are committed
+	 * by commit_creds() above
+	 */
+	if (task_exec_state_get_dumpable(me) != TASK_DUMPABLE_OWNER)
+		perf_event_exit_task(me);
+	/*
+	 * cred_guard_mutex must be held at least to this point to prevent
+	 * ptrace_attach() from altering our determination of the task's
+	 * credentials; any time after this it may be unlocked.
+	 */
+	security_bprm_committed_creds(bprm);
+	return 0;
+}
+
+/*
  * Calling this is the point of no return. None of the failures will be
  * seen by userspace since either the process is already taking a fatal
  * signal (via de_thread() or coredump), or will have SEGV raised
@@ -1329,32 +1365,9 @@ int begin_new_exec(struct linux_binprm * bprm)
 	WRITE_ONCE(me->self_exec_id, me->self_exec_id + 1);
 	flush_signal_handlers(me, 0);
 
-	retval = set_cred_ucounts(bprm->cred);
-	if (retval < 0)
+	retval = exec_commit_creds(me, bprm);
+	if (retval)
 		goto out_unlock;
-
-	/*
-	 * install the new credentials for this executable
-	 */
-	security_bprm_committing_creds(bprm);
-
-	commit_creds(bprm->cred);
-	bprm->cred = NULL;
-
-	/*
-	 * Disable monitoring for regular users
-	 * when executing setuid binaries. Must
-	 * wait until new credentials are committed
-	 * by commit_creds() above
-	 */
-	if (task_exec_state_get_dumpable(me) != TASK_DUMPABLE_OWNER)
-		perf_event_exit_task(me);
-	/*
-	 * cred_guard_mutex must be held at least to this point to prevent
-	 * ptrace_attach() from altering our determination of the task's
-	 * credentials; any time after this it may be unlocked.
-	 */
-	security_bprm_committed_creds(bprm);
 
 	/* Pass the opened binary to the interpreter. */
 	if (bprm->have_execfd) {
