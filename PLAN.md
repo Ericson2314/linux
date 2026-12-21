@@ -128,8 +128,9 @@ Steps:
    from the start. Configuration (`SET_RLIMIT`, `SET_PERSONALITY`,
    `SET_ABI`, ...) changes that task directly; there is no shadow state,
    and `START` only wakes it.
-   Terminology: there is no synthetic builder pattern; it is an embryonic
-   process. Rename with the rework: `fs/pidfd_embryo.c`, "pidfd: add
+   Terminology: the object is the embryonic process itself, configured
+   builder-style (incrementally, one call per choice); there is no separate
+   builder object. Rename with the rework: `fs/pidfd_embryo.c`, "pidfd: add
    embryonic processes", `pidfd_embryo_test`.
    Tree-wide: the `->get_unmapped_area` file operations (about 30) take
    the target too.
