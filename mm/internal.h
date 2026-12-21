@@ -940,6 +940,8 @@ extern long populate_vma_page_range(struct vm_area_struct *vma,
 		unsigned long start, unsigned long end, int *locked);
 extern long faultin_page_range(struct mm_struct *mm, unsigned long start,
 		unsigned long end, bool write, int *locked);
+bool task_mlock_future_ok(struct task_struct *tsk, const struct mm_struct *mm,
+		bool is_vma_locked, unsigned long bytes);
 bool mlock_future_ok(const struct mm_struct *mm, bool is_vma_locked,
 		unsigned long bytes);
 
@@ -1653,6 +1655,8 @@ static inline int get_sysctl_max_map_count(void)
 	return READ_ONCE(sysctl_max_map_count);
 }
 
+bool task_may_expand_vm(struct task_struct *tsk, struct mm_struct *mm,
+			const vma_flags_t *vma_flags, unsigned long npages);
 bool may_expand_vm(struct mm_struct *mm, const vma_flags_t *vma_flags,
 		   unsigned long npages);
 

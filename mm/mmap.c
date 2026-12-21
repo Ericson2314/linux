@@ -228,8 +228,8 @@ static inline unsigned long round_hint_to_min(unsigned long hint)
 	return hint;
 }
 
-bool mlock_future_ok(const struct mm_struct *mm, bool is_vma_locked,
-		     unsigned long bytes)
+bool task_mlock_future_ok(struct task_struct *tsk, const struct mm_struct *mm,
+			  bool is_vma_locked, unsigned long bytes)
 {
 	unsigned long locked_pages, limit_pages;
 
@@ -239,10 +239,16 @@ bool mlock_future_ok(const struct mm_struct *mm, bool is_vma_locked,
 	locked_pages = bytes >> PAGE_SHIFT;
 	locked_pages += mm->locked_vm;
 
-	limit_pages = rlimit(RLIMIT_MEMLOCK);
+	limit_pages = task_rlimit(tsk, RLIMIT_MEMLOCK);
 	limit_pages >>= PAGE_SHIFT;
 
 	return locked_pages <= limit_pages;
+}
+
+bool mlock_future_ok(const struct mm_struct *mm, bool is_vma_locked,
+		     unsigned long bytes)
+{
+	return task_mlock_future_ok(current, mm, is_vma_locked, bytes);
 }
 
 static inline u64 file_mmap_size_max(struct file *file, struct inode *inode)
@@ -1354,23 +1360,24 @@ destroy:
  * Return true if the calling process may expand its vm space by the passed
  * number of pages
  */
-bool may_expand_vm(struct mm_struct *mm, const vma_flags_t *vma_flags,
-		   unsigned long npages)
+bool task_may_expand_vm(struct task_struct *tsk, struct mm_struct *mm,
+			const vma_flags_t *vma_flags, unsigned long npages)
 {
-	if (mm->total_vm + npages > rlimit(RLIMIT_AS) >> PAGE_SHIFT)
+	if (mm->total_vm + npages > task_rlimit(tsk, RLIMIT_AS) >> PAGE_SHIFT)
 		return false;
 
 	if (is_data_mapping_vma_flags(vma_flags) &&
-	    mm->data_vm + npages > rlimit(RLIMIT_DATA) >> PAGE_SHIFT) {
+	    mm->data_vm + npages > task_rlimit(tsk, RLIMIT_DATA) >> PAGE_SHIFT) {
 		/* Workaround for Valgrind */
-		if (rlimit(RLIMIT_DATA) == 0 &&
-		    mm->data_vm + npages <= rlimit_max(RLIMIT_DATA) >> PAGE_SHIFT)
+		if (task_rlimit(tsk, RLIMIT_DATA) == 0 &&
+		    mm->data_vm + npages <=
+		    task_rlimit_max(tsk, RLIMIT_DATA) >> PAGE_SHIFT)
 			return true;
 
 		pr_warn_once("%s (%d): VmData %lu exceed data ulimit %lu. Update limits%s.\n",
-			     current->comm, current->pid,
+			     tsk->comm, tsk->pid,
 			     (mm->data_vm + npages) << PAGE_SHIFT,
-			     rlimit(RLIMIT_DATA),
+			     task_rlimit(tsk, RLIMIT_DATA),
 			     ignore_rlimit_data ? "" : " or use boot option ignore_rlimit_data");
 
 		if (!ignore_rlimit_data)
@@ -1378,6 +1385,12 @@ bool may_expand_vm(struct mm_struct *mm, const vma_flags_t *vma_flags,
 	}
 
 	return true;
+}
+
+bool may_expand_vm(struct mm_struct *mm, const vma_flags_t *vma_flags,
+		   unsigned long npages)
+{
+	return task_may_expand_vm(current, mm, vma_flags, npages);
 }
 
 void vm_stat_account(struct mm_struct *mm, vm_flags_t flags, long npages)
