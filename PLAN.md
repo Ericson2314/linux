@@ -121,9 +121,10 @@ Testing beyond x86: a small init built with nolibc runs exec and embryos
 (static, with an interpreter, scripts, unloadable programs, 32-bit
 programs) in QEMU.
 
-- Pass: arm, arm64 (with 32-bit programs), riscv, riscv without an MMU
+- Pass: arm, arm64 (with 32-bit programs), s390, loongarch, riscv, riscv
+  without an MMU
   (FDPIC and flat), m68k (and flat).
-- To boot: powerpc (radix and hash), s390, loongarch, mips (32 and 64).
+- To boot: powerpc (radix and hash), mips (32 and 64).
 - Only compiled: sparc64, UML. No compiler here: parisc. Not compiled yet:
   alpha, arc, csky, hexagon, microblaze, nios2, openrisc, sh, xtensa.
 
