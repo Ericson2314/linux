@@ -2037,141 +2037,26 @@ static bool need_futex_hash_allocate_default(u64 clone_flags)
 }
 
 /*
- * This creates a new process as a copy of the old one,
- * but does not actually start it yet.
+ * Build a new task as a copy of current: everything a task is made of except
+ * its pid and its place in the system. Nobody else can find it, and it does
+ * not run, until fork_publish_task(); fork_free_task() frees it instead.
  *
- * It copies the registers, and all the appropriate
- * parts of the process environment (as per the clone
- * flags). The actual kick-off is left to the caller.
- *
- * Except for init_struct_pid, a caller-supplied pid reference remains owned
- * by the caller on failure and is transferred to the new task on success.
+ * With @built, only free that task, sharing the unwinding of a failed build.
  */
-__latent_entropy struct task_struct *copy_process(
-					struct pid *pid,
-					int trace,
-					int node,
+static __latent_entropy struct task_struct *__fork_alloc_task(
+					struct task_struct *built, int node,
 					struct kernel_clone_args *args)
 {
-	int pidfd = -1, retval;
-	struct task_struct *p;
-	struct multiprocess_signals delayed;
-	struct file *pidfile = NULL;
-	bool allocated_pid = false;
 	const u64 clone_flags = args->flags;
-	struct nsproxy *nsp = current->nsproxy;
+	struct task_struct *p = built;
+	int retval = 0;
 
-	/*
-	 * Don't allow sharing the root directory with processes in a different
-	 * namespace
-	 */
-	if ((clone_flags & (CLONE_NEWNS|CLONE_FS)) == (CLONE_NEWNS|CLONE_FS))
-		return ERR_PTR(-EINVAL);
+	if (built)
+		goto bad_fork_cleanup_thread;
 
-	if ((clone_flags & (CLONE_NEWUSER|CLONE_FS)) == (CLONE_NEWUSER|CLONE_FS))
-		return ERR_PTR(-EINVAL);
-
-	/*
-	 * Thread groups must share signals as well, and detached threads
-	 * can only be started up within the thread group.
-	 */
-	if ((clone_flags & CLONE_THREAD) && !(clone_flags & CLONE_SIGHAND))
-		return ERR_PTR(-EINVAL);
-
-	/*
-	 * Shared signal handlers imply shared VM. By way of the above,
-	 * thread groups also imply shared VM. Blocking this case allows
-	 * for various simplifications in other code.
-	 */
-	if ((clone_flags & CLONE_SIGHAND) && !(clone_flags & CLONE_VM))
-		return ERR_PTR(-EINVAL);
-
-	/*
-	 * Siblings of global init remain as zombies on exit since they are
-	 * not reaped by their parent (swapper). To solve this and to avoid
-	 * multi-rooted process trees, prevent global and container-inits
-	 * from creating siblings.
-	 */
-	if ((clone_flags & CLONE_PARENT) &&
-				current->signal->flags & SIGNAL_UNKILLABLE)
-		return ERR_PTR(-EINVAL);
-
-	/*
-	 * If the new process will be in a different pid or user namespace
-	 * do not allow it to share a thread group with the forking task.
-	 */
-	if (clone_flags & CLONE_THREAD) {
-		if ((clone_flags & (CLONE_NEWUSER | CLONE_NEWPID)) ||
-		    (task_active_pid_ns(current) != nsp->pid_ns_for_children))
-			return ERR_PTR(-EINVAL);
-	}
-
-	if (clone_flags & CLONE_PIDFD) {
-		/*
-		 * - CLONE_DETACHED is blocked so that we can potentially
-		 *   reuse it later for CLONE_PIDFD.
-		 */
-		if (clone_flags & CLONE_DETACHED)
-			return ERR_PTR(-EINVAL);
-	}
-
-	if (clone_flags & CLONE_AUTOREAP) {
-		if (clone_flags & CLONE_THREAD)
-			return ERR_PTR(-EINVAL);
-		if (clone_flags & CLONE_PARENT)
-			return ERR_PTR(-EINVAL);
-		if (args->exit_signal)
-			return ERR_PTR(-EINVAL);
-	}
-
-	if ((clone_flags & CLONE_PARENT) && current->signal->autoreap)
-		return ERR_PTR(-EINVAL);
-
-	if (clone_flags & CLONE_NNP) {
-		if (clone_flags & CLONE_THREAD)
-			return ERR_PTR(-EINVAL);
-	}
-
-	if (clone_flags & CLONE_PIDFD_AUTOKILL) {
-		if (!(clone_flags & CLONE_PIDFD))
-			return ERR_PTR(-EINVAL);
-		if (!(clone_flags & CLONE_AUTOREAP))
-			return ERR_PTR(-EINVAL);
-		if (clone_flags & CLONE_THREAD)
-			return ERR_PTR(-EINVAL);
-		/*
-		 * Without CLONE_NNP the child could escalate privileges
-		 * after being spawned, so require CAP_SYS_ADMIN.
-		 * With CLONE_NNP the child can't gain new privileges,
-		 * so allow unprivileged usage.
-		 */
-		if (!(clone_flags & CLONE_NNP) &&
-		    !ns_capable(current_user_ns(), CAP_SYS_ADMIN))
-			return ERR_PTR(-EPERM);
-	}
-
-	/*
-	 * Force any signals received before this point to be delivered
-	 * before the fork happens.  Collect up signals sent to multiple
-	 * processes that happen during the fork and delay them so that
-	 * they appear to happen after the fork.
-	 */
-	sigemptyset(&delayed.signal);
-	INIT_HLIST_NODE(&delayed.node);
-
-	spin_lock_irq(&current->sighand->siglock);
-	if (!(clone_flags & CLONE_THREAD))
-		hlist_add_head(&delayed.node, &current->signal->multiprocess);
-	recalc_sigpending();
-	spin_unlock_irq(&current->sighand->siglock);
-	retval = -ERESTARTNOINTR;
-	if (task_sigpending(current))
-		goto fork_out;
-
-	retval = -ENOMEM;
 	p = dup_task_struct(current, node);
 	if (!p)
-		goto fork_out;
+		return ERR_PTR(-ENOMEM);
 	/*
 	 * Must run before the first fallible op, so error paths never
 	 * free the parent's ret_stack.
@@ -2239,6 +2124,7 @@ __latent_entropy struct task_struct *copy_process(
 	INIT_LIST_HEAD(&p->sibling);
 	rcu_copy_process(p);
 	p->vfork_done = NULL;
+	p->pdeath_signal = 0;
 	/* Set by copy_files(), exit_files() on the error path skips NULL. */
 	p->files = NULL;
 	spin_lock_init(&p->alloc_lock);
@@ -2389,21 +2275,108 @@ __latent_entropy struct task_struct *copy_process(
 
 	stackleak_task_init(p);
 
+	return p;
+
+bad_fork_cleanup_thread:
+	exit_thread(p);
+bad_fork_cleanup_io:
+	if (p->io_context)
+		exit_io_context(p);
+bad_fork_cleanup_namespaces:
+	exit_nsproxy_namespaces(p);
+bad_fork_cleanup_user_events:
+	user_events_exit(p);
+bad_fork_cleanup_mm:
+	sched_cache_fork_cleanup(p);
+	if (p->mm) {
+		struct mm_struct *mm = p->mm;
+
+		/* Perf events and BPF programs can still reach p. */
+		task_lock(p);
+		p->mm = NULL;
+		task_unlock(p);
+		mm_clear_owner(mm, p);
+		mmput(mm);
+	}
+bad_fork_cleanup_signal:
+	if (!(clone_flags & CLONE_THREAD))
+		free_signal_struct(p->signal);
+bad_fork_cleanup_sighand:
+	__cleanup_sighand(p->sighand);
+bad_fork_cleanup_fs:
+	exit_fs(p); /* blocking */
+bad_fork_cleanup_semundo:
+	exit_sem(p);
+bad_fork_cleanup_security:
+	security_task_free(p);
+bad_fork_cleanup_audit:
+	audit_free(p);
+bad_fork_cleanup_perf:
+	perf_event_free_task(p);
+	exit_files(p); /* blocking */
+bad_fork_cleanup_policy:
+	lockdep_free_task(p);
+#ifdef CONFIG_NUMA
+	mpol_put(p->mempolicy);
+#endif
+bad_fork_cleanup_delayacct:
+	io_uring_free(p);
+	delayacct_tsk_free(p);
+bad_fork_cleanup_count:
+	dec_rlimit_ucounts(task_ucounts(p), UCOUNT_RLIMIT_NPROC, 1);
+	exit_cred_namespaces(p);
+	exit_creds(p);
+bad_fork_free:
+	/*
+	 * If set, p->mm points at the parent's mm without a reference. Nobody
+	 * can access it concurrently anymore, but prevent later access.
+	 */
+	p->mm = NULL;
+	WRITE_ONCE(p->__state, TASK_DEAD);
+	exit_task_stack_account(p);
+	put_task_stack(p);
+	delayed_free_task(p);
+	return ERR_PTR(retval);
+}
+
+static struct task_struct *fork_alloc_task(int node,
+					   struct kernel_clone_args *args)
+{
+	return __fork_alloc_task(NULL, node, args);
+}
+
+/* Free a task from fork_alloc_task() that was not published. */
+static void fork_free_task(struct task_struct *p,
+			   struct kernel_clone_args *args)
+{
+	__fork_alloc_task(p, NUMA_NO_NODE, args);
+}
+
+/*
+ * Make a task from fork_alloc_task() a process or thread of the system, as a
+ * child of current, with @pid or a new pid. It still has to be woken up. On
+ * failure the caller frees it.
+ */
+static int fork_publish_task(struct task_struct *p, struct pid *pid, int trace,
+			     struct multiprocess_signals *delayed,
+			     struct kernel_clone_args *args)
+{
+	const u64 clone_flags = args->flags;
+	struct file *pidfile = NULL;
+	bool allocated_pid = false;
+	int pidfd = -1, retval;
+
 	if (!pid) {
 		pid = alloc_pid(p->nsproxy->pid_ns_for_children, args->set_tid,
 				args->set_tid_size);
-		if (IS_ERR(pid)) {
-			retval = PTR_ERR(pid);
-			goto bad_fork_cleanup_thread;
-		}
+		if (IS_ERR(pid))
+			return PTR_ERR(pid);
 		allocated_pid = true;
 	} else if (pid != &init_struct_pid) {
 		if (args->set_tid_size ||
 		    ns_of_pid(pid) != p->nsproxy->pid_ns_for_children ||
-		    WARN_ON_ONCE(pid_has_task(pid, PIDTYPE_PID))) {
-			retval = -EINVAL;
-			goto bad_fork_cleanup_thread;
-		}
+		    WARN_ON_ONCE(pid_has_task(pid, PIDTYPE_PID)))
+			return -EINVAL;
 	}
 
 	/*
@@ -2470,7 +2443,6 @@ __latent_entropy struct task_struct *copy_process(
 	p->nr_dirtied_pause = 128 >> (PAGE_SHIFT - 10);
 	p->dirty_paused_when = 0;
 
-	p->pdeath_signal = 0;
 	p->task_works = NULL;
 	clear_posix_cputimers_work(p);
 
@@ -2608,7 +2580,7 @@ __latent_entropy struct task_struct *copy_process(
 				WRITE_ONCE(ns->child_reaper, p);
 				p->signal->flags |= SIGNAL_UNKILLABLE;
 			}
-			p->signal->shared_pending.signal = delayed.signal;
+			p->signal->shared_pending.signal = delayed->signal;
 			p->signal->tty = tty_kref_get(current->signal->tty);
 			/*
 			 * Inherit has_child_subreaper flag under the same
@@ -2638,7 +2610,7 @@ __latent_entropy struct task_struct *copy_process(
 		nr_threads++;
 	}
 	total_forks++;
-	hlist_del_init(&delayed.node);
+	hlist_del_init(&delayed->node);
 	spin_unlock(&current->sighand->siglock);
 	syscall_tracepoint_update(p);
 	write_unlock_irq(&tasklist_lock);
@@ -2660,7 +2632,7 @@ __latent_entropy struct task_struct *copy_process(
 
 	copy_oom_score_adj(clone_flags, p);
 
-	return p;
+	return 0;
 
 bad_fork_core_free:
 	sched_core_free(p);
@@ -2678,69 +2650,168 @@ bad_fork_put_pidfd:
 bad_fork_free_pid:
 	if (allocated_pid)
 		free_pid(pid);
-bad_fork_cleanup_thread:
-	exit_thread(p);
-bad_fork_cleanup_io:
-	if (p->io_context)
-		exit_io_context(p);
-bad_fork_cleanup_namespaces:
-	exit_nsproxy_namespaces(p);
-bad_fork_cleanup_user_events:
-	user_events_exit(p);
-bad_fork_cleanup_mm:
-	sched_cache_fork_cleanup(p);
-	if (p->mm) {
-		struct mm_struct *mm = p->mm;
+	return retval;
+}
 
-		/* Perf events and BPF programs can still reach p. */
-		task_lock(p);
-		p->mm = NULL;
-		task_unlock(p);
-		mm_clear_owner(mm, p);
-		mmput(mm);
-	}
-bad_fork_cleanup_signal:
-	if (!(clone_flags & CLONE_THREAD))
-		free_signal_struct(p->signal);
-bad_fork_cleanup_sighand:
-	__cleanup_sighand(p->sighand);
-bad_fork_cleanup_fs:
-	exit_fs(p); /* blocking */
-bad_fork_cleanup_semundo:
-	exit_sem(p);
-bad_fork_cleanup_security:
-	security_task_free(p);
-bad_fork_cleanup_audit:
-	audit_free(p);
-bad_fork_cleanup_perf:
-	perf_event_free_task(p);
-	exit_files(p); /* blocking */
-bad_fork_cleanup_policy:
-	lockdep_free_task(p);
-#ifdef CONFIG_NUMA
-	mpol_put(p->mempolicy);
-#endif
-bad_fork_cleanup_delayacct:
-	io_uring_free(p);
-	delayacct_tsk_free(p);
-bad_fork_cleanup_count:
-	dec_rlimit_ucounts(task_ucounts(p), UCOUNT_RLIMIT_NPROC, 1);
-	exit_cred_namespaces(p);
-	exit_creds(p);
-bad_fork_free:
-	/*
-	 * If set, p->mm points at the parent's mm without a reference. Nobody
-	 * can access it concurrently anymore, but prevent later access.
-	 */
-	p->mm = NULL;
-	WRITE_ONCE(p->__state, TASK_DEAD);
-	exit_task_stack_account(p);
-	put_task_stack(p);
-	delayed_free_task(p);
-fork_out:
+/*
+ * Force any signals received before this point to be delivered before the fork
+ * happens.  Collect up signals sent to multiple processes that happen during
+ * the fork and delay them so that they appear to happen after the fork.
+ * fork_publish_task() ends this; if it is not reached or fails, or this fails,
+ * call fork_undelay_signals().
+ */
+static int fork_delay_signals(struct multiprocess_signals *delayed,
+			      u64 clone_flags)
+{
+	sigemptyset(&delayed->signal);
+	INIT_HLIST_NODE(&delayed->node);
+
 	spin_lock_irq(&current->sighand->siglock);
-	hlist_del_init(&delayed.node);
+	if (!(clone_flags & CLONE_THREAD))
+		hlist_add_head(&delayed->node, &current->signal->multiprocess);
+	recalc_sigpending();
 	spin_unlock_irq(&current->sighand->siglock);
+	return task_sigpending(current) ? -ERESTARTNOINTR : 0;
+}
+
+static void fork_undelay_signals(struct multiprocess_signals *delayed)
+{
+	spin_lock_irq(&current->sighand->siglock);
+	hlist_del_init(&delayed->node);
+	spin_unlock_irq(&current->sighand->siglock);
+}
+
+/*
+ * This creates a new process as a copy of the old one,
+ * but does not actually start it yet.
+ *
+ * It copies the registers, and all the appropriate
+ * parts of the process environment (as per the clone
+ * flags). The actual kick-off is left to the caller.
+ *
+ * Except for init_struct_pid, a caller-supplied pid reference remains owned
+ * by the caller on failure and is transferred to the new task on success.
+ */
+__latent_entropy struct task_struct *copy_process(
+					struct pid *pid,
+					int trace,
+					int node,
+					struct kernel_clone_args *args)
+{
+	int retval;
+	struct task_struct *p;
+	struct multiprocess_signals delayed;
+	const u64 clone_flags = args->flags;
+	struct nsproxy *nsp = current->nsproxy;
+
+	/*
+	 * Don't allow sharing the root directory with processes in a different
+	 * namespace
+	 */
+	if ((clone_flags & (CLONE_NEWNS|CLONE_FS)) == (CLONE_NEWNS|CLONE_FS))
+		return ERR_PTR(-EINVAL);
+
+	if ((clone_flags & (CLONE_NEWUSER|CLONE_FS)) == (CLONE_NEWUSER|CLONE_FS))
+		return ERR_PTR(-EINVAL);
+
+	/*
+	 * Thread groups must share signals as well, and detached threads
+	 * can only be started up within the thread group.
+	 */
+	if ((clone_flags & CLONE_THREAD) && !(clone_flags & CLONE_SIGHAND))
+		return ERR_PTR(-EINVAL);
+
+	/*
+	 * Shared signal handlers imply shared VM. By way of the above,
+	 * thread groups also imply shared VM. Blocking this case allows
+	 * for various simplifications in other code.
+	 */
+	if ((clone_flags & CLONE_SIGHAND) && !(clone_flags & CLONE_VM))
+		return ERR_PTR(-EINVAL);
+
+	/*
+	 * Siblings of global init remain as zombies on exit since they are
+	 * not reaped by their parent (swapper). To solve this and to avoid
+	 * multi-rooted process trees, prevent global and container-inits
+	 * from creating siblings.
+	 */
+	if ((clone_flags & CLONE_PARENT) &&
+				current->signal->flags & SIGNAL_UNKILLABLE)
+		return ERR_PTR(-EINVAL);
+
+	/*
+	 * If the new process will be in a different pid or user namespace
+	 * do not allow it to share a thread group with the forking task.
+	 */
+	if (clone_flags & CLONE_THREAD) {
+		if ((clone_flags & (CLONE_NEWUSER | CLONE_NEWPID)) ||
+		    (task_active_pid_ns(current) != nsp->pid_ns_for_children))
+			return ERR_PTR(-EINVAL);
+	}
+
+	if (clone_flags & CLONE_PIDFD) {
+		/*
+		 * - CLONE_DETACHED is blocked so that we can potentially
+		 *   reuse it later for CLONE_PIDFD.
+		 */
+		if (clone_flags & CLONE_DETACHED)
+			return ERR_PTR(-EINVAL);
+	}
+
+	if (clone_flags & CLONE_AUTOREAP) {
+		if (clone_flags & CLONE_THREAD)
+			return ERR_PTR(-EINVAL);
+		if (clone_flags & CLONE_PARENT)
+			return ERR_PTR(-EINVAL);
+		if (args->exit_signal)
+			return ERR_PTR(-EINVAL);
+	}
+
+	if ((clone_flags & CLONE_PARENT) && current->signal->autoreap)
+		return ERR_PTR(-EINVAL);
+
+	if (clone_flags & CLONE_NNP) {
+		if (clone_flags & CLONE_THREAD)
+			return ERR_PTR(-EINVAL);
+	}
+
+	if (clone_flags & CLONE_PIDFD_AUTOKILL) {
+		if (!(clone_flags & CLONE_PIDFD))
+			return ERR_PTR(-EINVAL);
+		if (!(clone_flags & CLONE_AUTOREAP))
+			return ERR_PTR(-EINVAL);
+		if (clone_flags & CLONE_THREAD)
+			return ERR_PTR(-EINVAL);
+		/*
+		 * Without CLONE_NNP the child could escalate privileges
+		 * after being spawned, so require CAP_SYS_ADMIN.
+		 * With CLONE_NNP the child can't gain new privileges,
+		 * so allow unprivileged usage.
+		 */
+		if (!(clone_flags & CLONE_NNP) &&
+		    !ns_capable(current_user_ns(), CAP_SYS_ADMIN))
+			return ERR_PTR(-EPERM);
+	}
+
+	retval = fork_delay_signals(&delayed, clone_flags);
+	if (retval)
+		goto fork_out;
+
+	p = fork_alloc_task(node, args);
+	if (IS_ERR(p)) {
+		retval = PTR_ERR(p);
+		goto fork_out;
+	}
+
+	retval = fork_publish_task(p, pid, trace, &delayed, args);
+	if (retval) {
+		fork_free_task(p, args);
+		goto fork_out;
+	}
+	return p;
+
+fork_out:
+	fork_undelay_signals(&delayed);
 	return ERR_PTR(retval);
 }
 
