@@ -1053,6 +1053,10 @@ out_free_interp:
 	if (!(tsk->personality & ADDR_NO_RANDOMIZE) && snapshot_randomize_va_space)
 		tsk->flags |= PF_RANDOMIZE;
 
+	/* Mapping into mm follows these: see mm_personality(). */
+	mm->exec_personality = tsk->personality;
+	mm->exec_randomize = tsk->flags & PF_RANDOMIZE;
+
 	setup_new_exec(bprm);
 
 	/* Do this so that we can load the interpreter, if need be.  We will

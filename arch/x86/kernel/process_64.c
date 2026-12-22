@@ -713,6 +713,36 @@ __switch_to(struct task_struct *prev_p, struct task_struct *next_p)
 	return prev_p;
 }
 
+/* The part of the 64-bit ABI that belongs to the address space @mm. */
+void mm_set_personality_64bit(struct mm_struct *mm)
+{
+	if (!mm)
+		return;
+	__set_bit(MM_CONTEXT_HAS_VSYSCALL, &mm->context.flags);
+	__clear_bit(MM_CONTEXT_ADDR32, &mm->context.flags);
+}
+
+/* The part of the ia32 or x32 ABI that belongs to the address space @mm. */
+void mm_set_personality_ia32(struct mm_struct *mm, bool x32)
+{
+	if (!mm)
+		return;
+	if (x32) {
+#ifdef CONFIG_X86_X32_ABI
+		mm->context.flags = 0;
+#endif
+	} else {
+#ifdef CONFIG_IA32_EMULATION
+		/*
+		 * uprobes applied to this MM need to know this and
+		 * cannot use user_64bit_mode() at that time.
+		 */
+		__set_bit(MM_CONTEXT_UPROBE_IA32, &mm->context.flags);
+#endif
+	}
+	__set_bit(MM_CONTEXT_ADDR32, &mm->context.flags);
+}
+
 void task_set_personality_64bit(struct task_struct *tsk)
 {
 	/* inherit personality from parent */
@@ -722,8 +752,7 @@ void task_set_personality_64bit(struct task_struct *tsk)
 	/* Pretend that this comes from a 64bit execve */
 	task_pt_regs(tsk)->orig_ax = __NR_execve;
 	task_thread_info(tsk)->status &= ~TS_COMPAT;
-	if (tsk->mm)
-		__set_bit(MM_CONTEXT_HAS_VSYSCALL, &tsk->mm->context.flags);
+	mm_set_personality_64bit(tsk->mm);
 
 	/* TBD: overwrites user setup. Should have two bits.
 	   But 64bit processes have always behaved this way,
@@ -735,9 +764,6 @@ void task_set_personality_64bit(struct task_struct *tsk)
 static void __set_personality_x32(struct task_struct *tsk)
 {
 #ifdef CONFIG_X86_X32_ABI
-	if (tsk->mm)
-		tsk->mm->context.flags = 0;
-
 	tsk->personality &= ~READ_IMPLIES_EXEC;
 	/*
 	 * in_32bit_syscall() uses the presence of the x32 syscall bit
@@ -755,14 +781,6 @@ static void __set_personality_x32(struct task_struct *tsk)
 static void __set_personality_ia32(struct task_struct *tsk)
 {
 #ifdef CONFIG_IA32_EMULATION
-	if (tsk->mm) {
-		/*
-		 * uprobes applied to this MM need to know this and
-		 * cannot use user_64bit_mode() at that time.
-		 */
-		__set_bit(MM_CONTEXT_UPROBE_IA32, &tsk->mm->context.flags);
-	}
-
 	tsk->personality |= force_personality32;
 	/* Prepare the first "return" to user space */
 	task_pt_regs(tsk)->orig_ax = __NR_ia32_execve;
@@ -779,6 +797,7 @@ void task_set_personality_ia32(struct task_struct *tsk, bool x32)
 		__set_personality_x32(tsk);
 	else
 		__set_personality_ia32(tsk);
+	mm_set_personality_ia32(tsk->mm, x32);
 }
 EXPORT_SYMBOL_GPL(task_set_personality_ia32);
 

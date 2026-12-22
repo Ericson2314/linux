@@ -221,6 +221,8 @@ do {								\
 
 /* I'm not sure if we can use '-' here */
 #define ELF_PLATFORM       ("x86_64")
+extern void mm_set_personality_64bit(struct mm_struct *mm);
+extern void mm_set_personality_ia32(struct mm_struct *mm, bool x32);
 extern void task_set_personality_64bit(struct task_struct *tsk);
 extern void set_personality_64bit(void);
 extern int force_personality32;
