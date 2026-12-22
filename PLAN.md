@@ -80,7 +80,7 @@ spawners.
 ## Current work: chopping up exec (`spawn-exec-split`, worktree `4`)
 
 `spawn-exec-split` replaces `spawn`: the same series rebased on master
-(2026-12-21), (2026-12-21), with refactors of fork, exec and mm added before the
+(2026-12-22), with refactors of fork, exec and mm added before the
 feature.
 More red than green: refactor existing exec and mm code to take the
 target explicitly instead of duplicating it.
@@ -97,36 +97,41 @@ Where it stands (2026-12-22):
   visible task that never runs keeps the system from freezing.
 - The program is loaded from the parent (`exec_load()`), with the embryo's
   root and credentials; the child only commits (`exec_commit()`). A bad
-  path, script or image is an error of `PIDFD_CONFIG_RUN`, and the embryo
-  can be changed and started again. `dirfd` is the caller's.
+  path, script or image is an error of `LOAD`. `dirfd` is the caller's.
 - Embryos work on every architecture, with and without an MMU.
 - Tests: the VM groups, and again on a KASAN + lockdep + kmemleak kernel.
-- `LOAD` and `START` are separate calls; loading again replaces the program.
-- Next: one exec order everywhere (below), `SET_ARGS`, `SET_ID_MAP`,
-  `SET_CGROUP`, then the man page.
+- `LOAD {dirfd, flags, path}`, `SET_ARGS {argv, envp}` and `START` are
+  separate calls, in that order. Loading again replaces the program.
+- Next: `SET_ID_MAP`, `SET_CGROUP`, `DUP`, then the man page.
 
 One exec order everywhere (decided 2026-12-22, no opt-in and no second path
-left for later):
+left for later), for `execve()` and embryos alike. All done:
 
-- Done: every architecture and format (ELF, compat ELF, ELF FDPIC, flat)
-  loads before the point of no return. The old order,
-  `ARCH_HAS_STAGED_EXEC` and the per-architecture fallbacks are gone.
-- Next: resolve and load, then the arguments, then commit. The security
-  checks of every file in the chain run when the arguments are set, each
-  with the arguments it sees today, so argv and envp are one call,
-  `SET_ARGS`, any time after `LOAD`. `binfmt_script` and `binfmt_misc`
-  record how they change the arguments (`bprm_run_by()`).
+1. Resolve and load: every architecture and format (ELF, compat ELF, ELF
+   FDPIC, flat), with and without an MMU, loads before the point of no
+   return, so a program that cannot be loaded is an error and not a
+   SIGSEGV. The mm is passed explicitly through the mapping code, and
+   records what program it is for (`mm_personality()` and friends).
+2. Set the arguments: they are copied to the stack where it stays. There
+   is no provisional stack any more, and `relocate_vma_down()` and its
+   special cases in mm are gone. `binfmt_script` and `binfmt_misc` only
+   record how they change the arguments (`bprm_run_by()`); that is
+   replayed now, with the LSM check of each file in the chain.
+3. Commit.
 
 Testing beyond x86: a small init built with nolibc runs exec and embryos
 (static, with an interpreter, scripts, unloadable programs, 32-bit
 programs) in QEMU.
 
-- Pass: arm, arm64 (with 32-bit programs), s390, loongarch, riscv, riscv
-  without an MMU
-  (FDPIC and flat), m68k (and flat).
-- To boot: powerpc (radix and hash), mips (32 and 64).
-- Only compiled: sparc64, UML. No compiler here: parisc. Not compiled yet:
-  alpha, arc, csky, hexagon, microblaze, nios2, openrisc, sh, xtensa.
+- Pass: arm, arm64 (with 32-bit programs), s390, loongarch, mips (32, 64,
+  and 32-bit programs on 64), powerpc with the hash MMU, riscv, riscv
+  without an MMU (FDPIC and flat), m68k (and flat). All but the last three
+  have to be booted again with the arguments set after loading.
+- powerpc with the radix MMU crashes at boot in QEMU, also without this
+  series (`patch_mem()`).
+- Only compiled: alpha, arc, microblaze, sh, sparc64, UML.
+- Never compiled: parisc (which has its own code for the arguments, as its
+  stack grows up), csky, hexagon, nios2, openrisc, xtensa.
 
 An embryo left without a mount namespace, or with its root still on
 failfs, is subject to the LSM hooks of `setns(FD_NULL_NS)` when it is
@@ -146,112 +151,32 @@ Design direction:
   So the mm is passed explicitly through the mapping core, and the
   in-kernel loader becomes one client of those primitives (FreeBSD's
   `vmspace_rwmem` is the counterpart).
-- When the image is chosen is open: John's original FreeBSD design fixed
-  it at embryo creation; the current FreeBSD branch loads it at
+- The image is chosen at `LOAD`. John's original FreeBSD design fixed it at
+  embryo creation; the current FreeBSD branch loads it at
   `pdexec(PD_NOSTART)` and starts with `pdstart`.
-  Linux leans towards `PIDFD_CONFIG_LOAD` then `PIDFD_CONFIG_START`.
 
-Steps:
+Features still to do:
 
-1. Split `begin_new_exec()` into steps that take the target task (done:
-   files, task reset, comm, `exec_mmap()`, creds), and make
-   `setup_arg_pages()` use the stack vma's mm (done).
-2. The ELF loader computes the ABI and applies it to a given task: x86
-   personality setters take a task (done); next a task-taking
-   `SET_PERSONALITY2()`, x86 first, other architectures falling back to
-   current.
-3. The mm layout (`arch_pick_mmap_layout`, `TASK_SIZE`, `mmap_base`)
-   takes the ABI from the mm, not the current thread's flags.
-4. Pass the mm explicitly through `vm_mmap`, `vm_munmap`,
-   `vm_brk_flags`, `do_mmap`, `mmap_region`, and the per-architecture
-   `arch_setup_additional_pages` (about 30), keeping the old names as
-   wrappers.
-   Target of the mapping core (decided 2026-12-21, option A): `(mm, task,
-   compat)`. Syscalls pass `(current->mm, current, in_32bit_syscall())`;
-   exec and `LOAD` pass the new mm, the target task and its ABI. The builder
-   *is* the embryo: `pidfd_open(0, PIDFD_EMPTY)` creates the unscheduled
-   task, as FreeBSD's `pdrfork(RFEMBRYO)` does, and the fd is its pidfd
-   from the start. Configuration (`SET_RLIMIT`, `SET_PERSONALITY`,
-   `SET_ABI`, ...) changes that task directly; there is no shadow state,
-   and `START` only wakes it.
-   Terminology: the object is the embryonic process itself, configured
-   builder-style (incrementally, one call per choice); there is no separate
-   builder object. Rename with the rework: `fs/pidfd_embryo.c`, "pidfd: add
-   embryonic processes", `pidfd_embryo_test`.
-   Tree-wide: the `->get_unmapped_area` file operations (about 30) take
-   the target too.
-   Per-arch ABI details below arch_get_unmapped_area() (TASK_SIZE,
-   TASK_UNMAPPED_BASE, DEFAULT_MAP_WINDOW, compat checks) are converted
-   to the target task on x86 only so far; elsewhere they still read
-   current, so `LOAD` must refuse an ABI different from the caller's on
-   those architectures until each is converted (arm64, powerpc, mips,
-   loongarch, sparc64 depend on it; the rest have a constant TASK_SIZE).
-5. `binfmt_misc` and `open_exec` for the target (done, without touching
-   them): loading runs with `current->fs` and the credentials overridden
-   with the embryo's, and the execfd is installed by the child at commit.
-6. Restructure plain `execve()` as "resolve, build the mm, copy strings,
-   commit", so `execve()` and the builder share one control flow:
-   - Resolve the handler chain first (`#!`, `binfmt_misc`, ELF); the
-     handlers return their argv prefix instead of rewriting argv in
-     place. The ABI and the prefix are then known.
-   - Create the new mm with its final layout and map the image into it
-     (needs step 4).
-   - Copy envp and argv from the caller straight into the final stack:
-     no provisional stack, no `relocate_vma_down`.
-   - Write the tables, and only then pass the point of no return and
-     commit the mm to the task (`begin_new_exec`).
-   Bonus: every failure (bad image, `EFAULT` on argv, `ENOMEM` while
-   mapping) returns an error instead of killing the process.
-   Staging (decided 2026-12-21): loading must not change the caller before
-   the point of no return, so the new mm carries its ABI (x86: a
-   `mm->context` bit, used by the mapping code when the mm is not the
-   caller's live one), the personality bits and `PF_RANDOMIZE` are
-   computed into the bprm and applied in `begin_new_exec()`, and the load
-   runs under `override_creds(bprm->cred)`. The embryo commits the same
-   staged state at `START`. `start_thread()` on a task that is not running
-   (x86 segment/fs/gs state, shadow stack) comes with `LOAD`/`START`.
-   Architectures that keep the ABI in thread flags (arm64, powerpc, mips,
-   sparc, ...) would lay out the new mm with the old ABI, so the staged
-   order is an opt-in (`ARCH_HAS_STAGED_EXEC`), x86 first; the others keep
-   the old order until converted. Done so far: `mm_personality()`,
-   `mm_randomize()`, `mm_task_size()` and x86 `MM_CONTEXT_ADDR32` readers.
-   Done (2026-12-21): on x86-64, `execve()` loads the whole ELF image into
-   `bprm->mm` before `begin_new_exec()` (`exec_prepare_creds()`,
-   `STAGE_PERSONALITY()`, `exec_stage_layout()`, `override_creds()`,
-   `AT_EXECFD` filled in after commit), and an unloadable program now fails
-   `execve()` instead of SIGSEGV (selftest `exec/exec_load_error`, fails on
-   the old kernel). Still open in that path: argv/envp are copied before
-   the image (the provisional stack remains), and `#!`/`binfmt_misc` still
-   rewrite argv in place.
-7. Features:
-   - `SET_ABI`.
-   - `LOAD {dirfd, path, flags}`, then `SET_ARGV` and `SET_ENVP` in either
-     order (argv's block is moved down when envp comes second, keeping
-     exec's usual layout), then `START` (tables, registers, wake).
-     Executable first is the one enforced order; credential and stack
-     rlimit changes after `LOAD` fail with `EBUSY`; setting argv or envp
-     twice fails for now. `RUN` and `struct pidfd_config_run` go away once the steps exist (nothing is
-     upstream to stay compatible with); one-call spawning belongs in
-     userspace (`posix_spawn()`, Nix's `Embryo::exec()`).
-   - `DUP`: duplicate an embryo into a new embryo pidfd (`copy_process()`
-     from the embryo task: fd table, root/cwd, namespaces, creds, rlimits,
-     seccomp; after `LOAD` also a copy-on-write `dup_mmap()` of the loaded
-     image). For spawning many similar processes (one compiler, many
-     files): path lookup, binfmt resolution, ELF and `ld.so` mapping and
-     the set-uid/LSM checks happen once; each copy only sets argv/envp and
-     starts. Unlike Li Chen's rejected v1 templates, it is fork of a real
-     embryo, not a new template object.
-   - Later, the userspace-loading primitives.
-   - `SET_ID_MAP` (new user namespaces and their maps, also covering
-     `uid-range`) and `SET_CGROUP` (as `CLONE_INTO_CGROUP`), so every Nix
-     sandbox is set up by the parent and the embryo is then only started:
-     Nix drops the `userNamespaceSync` pipe and the `\1`/`\2` setup messages
-     (`processSandboxSetupMessages()`); recursive-nix just mounts the daemon
-     socket into the detached tree. The fork path stays only as the
-     fallback for kernels without embryos.
-   - Once pushed and tested: a man-pages branch in `~/src/linux-man-pages`
-     documenting `pidfd_open(PIDFD_EMPTY)` and `pidfd_config()`, like
-     `setns-null-ns`; John reviews those.
+- `SET_ABI`.
+- `DUP`: duplicate an embryo into a new embryo pidfd (`copy_process()`
+  from the embryo task: fd table, root/cwd, namespaces, creds, rlimits,
+  seccomp; after `LOAD` also a copy-on-write `dup_mmap()` of the loaded
+  image). For spawning many similar processes (one compiler, many
+  files): path lookup, binfmt resolution, ELF and `ld.so` mapping happen
+  once; each copy only sets its arguments, which is when the LSMs are
+  asked, and starts. Unlike Li Chen's rejected v1 templates, it is fork of a real
+  embryo, not a new template object.
+- Later, the userspace-loading primitives.
+- `SET_ID_MAP` (new user namespaces and their maps, also covering
+  `uid-range`) and `SET_CGROUP` (as `CLONE_INTO_CGROUP`), so every Nix
+  sandbox is set up by the parent and the embryo is then only started:
+  Nix drops the `userNamespaceSync` pipe and the `\1`/`\2` setup messages
+  (`processSandboxSetupMessages()`); recursive-nix just mounts the daemon
+  socket into the detached tree. The fork path stays only as the
+  fallback for kernels without embryos.
+- Once pushed and tested: a man-pages branch in `~/src/linux-man-pages`
+  documenting `pidfd_open(PIDFD_EMPTY)` and `pidfd_config()`, like
+  `setns-null-ns`; John reviews those.
 
 Tested in QEMU (2026-12-21) with no regressions against the old `spawn`,
 including the exec and `binfmt_misc` selftests and an i686 exec.
