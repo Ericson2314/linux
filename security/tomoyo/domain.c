@@ -877,7 +877,7 @@ force_jump_domain:
 		domain = old_domain;
 	/* Update reference count on "struct tomoyo_domain_info". */
 	{
-		struct tomoyo_task *s = tomoyo_task(current);
+		struct tomoyo_task *s = tomoyo_task(bprm->task);
 
 		s->old_domain_info = s->domain_info;
 		s->domain_info = domain;

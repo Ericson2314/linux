@@ -25,6 +25,16 @@ struct tomoyo_domain_info *tomoyo_domain(void)
 	return s->domain_info;
 }
 
+/* Restore old_domain_info saved by a previous execve() that failed. */
+static void tomoyo_restore_domain(struct tomoyo_task *s)
+{
+	if (s->old_domain_info) {
+		atomic_dec(&s->domain_info->users);
+		s->domain_info = s->old_domain_info;
+		s->old_domain_info = NULL;
+	}
+}
+
 /**
  * tomoyo_cred_prepare - Target for security_prepare_creds().
  *
@@ -37,14 +47,8 @@ struct tomoyo_domain_info *tomoyo_domain(void)
 static int tomoyo_cred_prepare(struct cred *new, const struct cred *old,
 			       gfp_t gfp)
 {
-	/* Restore old_domain_info saved by previous execve() request. */
-	struct tomoyo_task *s = tomoyo_task(current);
-
-	if (s->old_domain_info && !current->in_execve) {
-		atomic_dec(&s->domain_info->users);
-		s->domain_info = s->old_domain_info;
-		s->old_domain_info = NULL;
-	}
+	if (!current->in_execve)
+		tomoyo_restore_domain(tomoyo_task(current));
 	return 0;
 }
 
@@ -62,7 +66,6 @@ static void tomoyo_bprm_committed_creds(const struct linux_binprm *bprm)
 	s->old_domain_info = NULL;
 }
 
-#ifndef CONFIG_SECURITY_TOMOYO_OMIT_USERSPACE_LOADER
 /**
  * tomoyo_bprm_creds_for_exec - Target for security_bprm_creds_for_exec().
  *
@@ -72,15 +75,20 @@ static void tomoyo_bprm_committed_creds(const struct linux_binprm *bprm)
  */
 static int tomoyo_bprm_creds_for_exec(struct linux_binprm *bprm)
 {
+	/* tomoyo_cred_prepare() did this, unless the program is for another task. */
+	if (bprm->task != current)
+		tomoyo_restore_domain(tomoyo_task(bprm->task));
+
+#ifndef CONFIG_SECURITY_TOMOYO_OMIT_USERSPACE_LOADER
 	/*
 	 * Load policy if /sbin/tomoyo-init exists and /sbin/init is requested
 	 * for the first time.
 	 */
 	if (!tomoyo_policy_loaded)
 		tomoyo_load_policy(bprm->filename);
+#endif
 	return 0;
 }
-#endif
 
 /**
  * tomoyo_bprm_check_security - Target for security_bprm_check().
@@ -91,7 +99,7 @@ static int tomoyo_bprm_creds_for_exec(struct linux_binprm *bprm)
  */
 static int tomoyo_bprm_check_security(struct linux_binprm *bprm)
 {
-	struct tomoyo_task *s = tomoyo_task(current);
+	struct tomoyo_task *s = tomoyo_task(bprm->task);
 
 	/*
 	 * Execute permission is checked against pathname passed to execve()
@@ -555,9 +563,7 @@ static struct security_hook_list tomoyo_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(bprm_committed_creds, tomoyo_bprm_committed_creds),
 	LSM_HOOK_INIT(task_alloc, tomoyo_task_alloc),
 	LSM_HOOK_INIT(task_free, tomoyo_task_free),
-#ifndef CONFIG_SECURITY_TOMOYO_OMIT_USERSPACE_LOADER
 	LSM_HOOK_INIT(bprm_creds_for_exec, tomoyo_bprm_creds_for_exec),
-#endif
 	LSM_HOOK_INIT(bprm_check_security, tomoyo_bprm_check_security),
 	LSM_HOOK_INIT(file_fcntl, tomoyo_file_fcntl),
 	LSM_HOOK_INIT(file_open, tomoyo_file_open),

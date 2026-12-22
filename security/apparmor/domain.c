@@ -1000,7 +1000,7 @@ int apparmor_bprm_creds_for_exec(struct linux_binprm *bprm)
 	};
 
 	subj_cred = current_cred();
-	ctx = task_ctx(current);
+	ctx = task_ctx(bprm->task);
 	AA_BUG(!cred_label(bprm->cred));
 	AA_BUG(!ctx);
 
