@@ -167,6 +167,11 @@ Steps:
    runs under `override_creds(bprm->cred)`. The embryo commits the same
    staged state at `START`. `start_thread()` on a task that is not running
    (x86 segment/fs/gs state, shadow stack) comes with `LOAD`/`START`.
+   Architectures that keep the ABI in thread flags (arm64, powerpc, mips,
+   sparc, ...) would lay out the new mm with the old ABI, so the staged
+   order is an opt-in (`ARCH_HAS_STAGED_EXEC`), x86 first; the others keep
+   the old order until converted. Done so far: `mm_personality()`,
+   `mm_randomize()`, `mm_task_size()` and x86 `MM_CONTEXT_ADDR32` readers.
 7. Features:
    - `SET_ABI`.
    - `LOAD {dirfd, path, flags}`, then `SET_ARGV` and `SET_ENVP` in either
