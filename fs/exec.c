@@ -2281,6 +2281,7 @@ static int bprm_set_args(struct linux_binprm *bprm,
 	if (retval)
 		return retval;
 
+	bprm->args_checked = 1;
 	retval = bprm_check_levels(bprm);
 	if (retval)
 		return retval;
@@ -2291,7 +2292,10 @@ static int bprm_set_args(struct linux_binprm *bprm,
 #ifdef CONFIG_STACK_GROWSUP
 	bprm->p = bprm->args_end;
 #endif
-	return bprm->write_args(bprm);
+	retval = bprm->write_args(bprm);
+	if (!retval)
+		bprm->args_set = 1;
+	return retval;
 }
 
 static int exec_binprm(struct linux_binprm *bprm, const struct exec_args *args)
@@ -2446,9 +2450,7 @@ static inline struct user_arg_ptr compat_arg(const compat_uptr_t __user *p)
 
 /* exec_load() with the root, working directory and credentials of @task. */
 static struct linux_binprm *__exec_load(struct task_struct *task, int fd,
-					struct filename *filename,
-					struct user_arg_ptr argv,
-					struct user_arg_ptr envp, int flags)
+					struct filename *filename, int flags)
 {
 	struct linux_binprm *bprm;
 	int retval;
@@ -2476,14 +2478,9 @@ static struct linux_binprm *__exec_load(struct task_struct *task, int fd,
 	retval = security_bprm_creds_for_exec(bprm);
 	if (!retval)
 		retval = load_binprm(bprm);
-	if (!retval)
-		retval = bprm_set_args(bprm, &(struct exec_args) {
-						.argv = argv, .envp = envp });
 	if (retval)
 		goto err;
 
-	/* The arguments were accounted to us while we copied them. */
-	acct_arg_size(bprm, 0);
 #ifdef CONFIG_MEMCG
 	/* We paid for loading it, but may exit before its task runs. */
 	WRITE_ONCE(bprm->mm->owner, NULL);
@@ -2499,52 +2496,94 @@ err:
  * @task: the process, from fork_alloc_embryo()
  * @fd: of current, as for execveat()
  * @filename: the program, as @task would find it
- * @argv: user array of arguments; must not be empty
- * @envp: user array of environment strings
  * @flags: as for execveat()
  *
- * Does everything of an exec that can fail because of the program. @task has
- * to call exec_commit() then to run it, or the caller exec_discard().
+ * Together with exec_set_args(), this does everything of an exec that can fail
+ * because of the program. @task has to call exec_commit() then to run it, or
+ * the caller exec_discard().
  *
  * Return: the loaded program, or an ERR_PTR()
  */
 struct linux_binprm *exec_load(struct task_struct *task, int fd,
-			       struct filename *filename,
-			       void __user *argv, void __user *envp, int flags)
+			       struct filename *filename, int flags)
 {
-	struct user_arg_ptr uargv, uenvp;
 	const struct cred *old_cred;
 	struct linux_binprm *bprm;
 	struct fs_struct *old_fs;
-	int argc;
-
-#ifdef CONFIG_COMPAT
-	if (in_compat_syscall()) {
-		uargv = compat_arg((const compat_uptr_t __user *)argv);
-		uenvp = compat_arg((const compat_uptr_t __user *)envp);
-	} else
-#endif
-	{
-		uargv = native_arg(argv);
-		uenvp = native_arg(envp);
-	}
-
-	/* Programs may assume argv[0] exists. */
-	argc = count(uargv, 1);
-	if (argc == 0)
-		return ERR_PTR(-EINVAL);
-	if (argc < 0 && argc != -E2BIG)
-		return ERR_PTR(argc);
 
 	old_cred = override_creds(task->real_cred);
 	old_fs = current->fs;
 	WRITE_ONCE(current->fs, task->fs);
 
-	bprm = __exec_load(task, fd, filename, uargv, uenvp, flags);
+	bprm = __exec_load(task, fd, filename, flags);
 
 	WRITE_ONCE(current->fs, old_fs);
 	revert_creds(old_cred);
 	return bprm;
+}
+
+/**
+ * exec_set_args - set the arguments of a program loaded with exec_load()
+ * @bprm: the program
+ * @argv: user array of arguments; must not be empty
+ * @envp: user array of environment strings
+ *
+ * This is also when the LSMs check whether the process may run the program with
+ * these arguments. They expect to be asked that once for each exec, so if there
+ * is something wrong with the arguments themselves they can be set again, but
+ * not after that.
+ *
+ * Return: 0, or an error; -EBUSY if they have been set and checked before
+ */
+int exec_set_args(struct linux_binprm *bprm, void __user *argv,
+		  void __user *envp)
+{
+	struct task_struct *task = bprm->task;
+	const struct cred *old_cred;
+	struct fs_struct *old_fs;
+	struct exec_args args = {};
+	int retval;
+
+	if (bprm->args_checked)
+		return -EBUSY;
+
+#ifdef CONFIG_COMPAT
+	if (in_compat_syscall()) {
+		args.argv = compat_arg((const compat_uptr_t __user *)argv);
+		args.envp = compat_arg((const compat_uptr_t __user *)envp);
+	} else
+#endif
+	{
+		args.argv = native_arg(argv);
+		args.envp = native_arg(envp);
+	}
+
+	/* Programs may assume argv[0] exists. */
+	retval = count(args.argv, 1);
+	if (retval == 0)
+		return -EINVAL;
+	if (retval < 0 && retval != -E2BIG)
+		return retval;
+
+#ifdef CONFIG_MEMCG
+	/* The pages for them are ours to pay for. */
+	WRITE_ONCE(bprm->mm->owner, current);
+#endif
+	old_cred = override_creds(task->real_cred);
+	old_fs = current->fs;
+	WRITE_ONCE(current->fs, task->fs);
+
+	retval = bprm_set_args(bprm, &args);
+
+	WRITE_ONCE(current->fs, old_fs);
+	revert_creds(old_cred);
+
+	/* The arguments were accounted to us while we copied them. */
+	acct_arg_size(bprm, 0);
+#ifdef CONFIG_MEMCG
+	WRITE_ONCE(bprm->mm->owner, NULL);
+#endif
+	return retval;
 }
 
 /* Hand a loaded program to its task, which has just become a process. */

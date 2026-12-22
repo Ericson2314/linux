@@ -64,6 +64,10 @@ struct linux_binprm {
 		comm_from_dentry:1,
 		/* Set once exec_prepare_creds() has computed the new creds. */
 		creds_prepared:1,
+		/* Set once the LSMs are being asked about the arguments. */
+		args_checked:1,
+		/* Set once the program has its arguments, and can be run. */
+		args_set:1,
 		/* Set while current's cred_guard_mutex is held for this exec. */
 		cred_guarded:1,
 		/*
@@ -186,8 +190,9 @@ int __must_check bprm_run_by(struct linux_binprm *bprm, const char *interp,
 extern int begin_new_exec(struct linux_binprm * bprm);
 struct filename;
 struct linux_binprm *exec_load(struct task_struct *task, int fd,
-			       struct filename *filename,
-			       void __user *argv, void __user *envp, int flags);
+			       struct filename *filename, int flags);
+int exec_set_args(struct linux_binprm *bprm, void __user *argv,
+		  void __user *envp);
 void exec_hand_over(struct linux_binprm *bprm);
 int exec_commit(struct linux_binprm *bprm);
 void exec_discard(struct linux_binprm *bprm);
