@@ -7,6 +7,7 @@
  *  Author(s): Martin Schwidefsky (schwidefsky@de.ibm.com)
  */
 
+#include <linux/binfmts.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
@@ -50,12 +51,11 @@ static struct vm_special_mapping vdso32_mapping = {
  * vDSO and insert it into the mm struct tree
  */
 int arch_setup_additional_pages(struct linux_binprm *bprm,
-				int executable_stack)
+				struct mm_struct *mm, int executable_stack)
 {
 
 	unsigned long vdso_text_start, vdso_text_len, map_base;
 	struct vm_special_mapping *vdso_mapping;
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	int rc;
 
@@ -74,10 +74,10 @@ int arch_setup_additional_pages(struct linux_binprm *bprm,
 	}
 
 	map_base = mm->mmap_base;
-	if (current->flags & PF_RANDOMIZE)
+	if (mm_randomize(mm, bprm->task))
 		map_base -= get_random_u32_below(0x20) * PAGE_SIZE;
 
-	vdso_text_start = get_unmapped_area(NULL, map_base, vdso_text_len, 0, 0);
+	vdso_text_start = get_unmapped_area_for(mm, bprm->task, map_base, vdso_text_len);
 
 	/* VM_MAYWRITE for COW so gdb can set breakpoints */
 	vma = _install_special_mapping(mm, vdso_text_start, vdso_text_len,
@@ -88,7 +88,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm,
 		do_munmap(mm, vdso_text_start, PAGE_SIZE, NULL);
 		rc = PTR_ERR(vma);
 	} else {
-		current->mm->context.vdso_base = vdso_text_start;
+		mm->context.vdso_base = vdso_text_start;
 		rc = 0;
 	}
 

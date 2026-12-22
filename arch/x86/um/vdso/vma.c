@@ -40,10 +40,10 @@ static int __init init_vdso(void)
 subsys_initcall(init_vdso);
 
 #ifdef CONFIG_MMU
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
 	struct vm_area_struct *vma;
-	struct mm_struct *mm = current->mm;
 	static struct vm_special_mapping vdso_mapping = {
 		.name = "[vdso]",
 		.pages = &um_vdso,

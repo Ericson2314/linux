@@ -4,6 +4,7 @@
  *
  * This contains most of the x86 vDSO kernel-side code.
  */
+#include <linux/binfmts.h>
 #include <linux/mm.h>
 #include <linux/err.h>
 #include <linux/futex.h>
@@ -257,10 +258,11 @@ static int load_vdso32(struct mm_struct *mm, struct task_struct *tsk)
 }
 
 /* Map the vdso of the program exec is loading into @mm for @tsk. */
-int arch_setup_additional_pages_mm(struct linux_binprm *bprm,
-				   struct mm_struct *mm,
-				   struct task_struct *tsk, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
+	struct task_struct *tsk = bprm->task;
+
 	if (IS_ENABLED(CONFIG_X86_64)) {
 		if (!vdso64_enabled)
 			return 0;
@@ -271,18 +273,13 @@ int arch_setup_additional_pages_mm(struct linux_binprm *bprm,
 	return load_vdso32(mm, tsk);
 }
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
-{
-	return arch_setup_additional_pages_mm(bprm, current->mm, current,
-					      uses_interp);
-}
-
 #ifdef CONFIG_COMPAT
-int compat_arch_setup_additional_pages_mm(struct linux_binprm *bprm,
-					  struct mm_struct *mm,
-					  struct task_struct *tsk,
-					  int uses_interp, bool x32)
+int compat_arch_setup_additional_pages(struct linux_binprm *bprm,
+				       struct mm_struct *mm,
+				       int uses_interp, bool x32)
 {
+	struct task_struct *tsk = bprm->task;
+
 	if (IS_ENABLED(CONFIG_X86_X32_ABI) && x32) {
 		if (!vdso64_enabled)
 			return 0;
@@ -293,13 +290,6 @@ int compat_arch_setup_additional_pages_mm(struct linux_binprm *bprm,
 		return load_vdso32(mm, tsk);
 
 	return 0;
-}
-
-int compat_arch_setup_additional_pages(struct linux_binprm *bprm,
-				       int uses_interp, bool x32)
-{
-	return compat_arch_setup_additional_pages_mm(bprm, current->mm, current,
-						     uses_interp, x32);
 }
 #endif
 

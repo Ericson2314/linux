@@ -1459,7 +1459,7 @@ out_free_interp:
 	set_binfmt_mm(mm, &elf_format);
 
 #ifdef ARCH_HAS_SETUP_ADDITIONAL_PAGES
-	retval = ARCH_SETUP_ADDITIONAL_PAGES_MM(bprm, mm, tsk, elf_ex, !!interpreter);
+	retval = ARCH_SETUP_ADDITIONAL_PAGES(bprm, mm, elf_ex, !!interpreter);
 	if (retval < 0)
 		goto out;
 #endif /* ARCH_HAS_SETUP_ADDITIONAL_PAGES */

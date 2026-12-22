@@ -5,6 +5,7 @@
  *			 <benh@kernel.crashing.org>
  */
 
+#include <linux/binfmts.h>
 #include <linux/errno.h>
 #include <linux/sched.h>
 #include <linux/kernel.h>
@@ -95,12 +96,12 @@ static struct vm_special_mapping vdso64_spec __ro_after_init = {
  * This is called from binfmt_elf, we create the special vma for the
  * vDSO and insert it into the mm struct tree
  */
-static int __arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+static int __arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
 	unsigned long vdso_size, vdso_base, mappings_size;
 	struct vm_special_mapping *vdso_spec;
 	unsigned long vvar_size = VDSO_NR_PAGES * PAGE_SIZE;
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 
 	if (is_32bit_task()) {
@@ -118,7 +119,7 @@ static int __arch_setup_additional_pages(struct linux_binprm *bprm, int uses_int
 	 * Pick a base address for the vDSO in process space.
 	 * Add enough to the size so that the result can be aligned.
 	 */
-	vdso_base = get_unmapped_area(NULL, 0, mappings_size, 0, 0);
+	vdso_base = get_unmapped_area_for(mm, bprm->task, 0, mappings_size);
 	if (IS_ERR_VALUE(vdso_base))
 		return vdso_base;
 
@@ -153,9 +154,9 @@ static int __arch_setup_additional_pages(struct linux_binprm *bprm, int uses_int
 	return 0;
 }
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
-	struct mm_struct *mm = current->mm;
 	int rc;
 
 	mm->context.vdso = NULL;
@@ -163,7 +164,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
 
-	rc = __arch_setup_additional_pages(bprm, uses_interp);
+	rc = __arch_setup_additional_pages(bprm, mm, uses_interp);
 
 	mmap_write_unlock(mm);
 	return rc;

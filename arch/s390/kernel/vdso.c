@@ -26,11 +26,11 @@
 
 extern char vdso_start[], vdso_end[];
 
-static inline void vdso_futex_robust_unlock_update_ips(void)
+static inline void vdso_futex_robust_unlock_update_ips(struct mm_struct *mm)
 {
 #ifdef CONFIG_FUTEX_ROBUST_UNLOCK
-	unsigned long vdso = current->mm->context.vdso_base;
-	struct futex_mm_data *fd = &current->mm->futex;
+	unsigned long vdso = mm->context.vdso_base;
+	struct futex_mm_data *fd = &mm->futex;
 
 	futex_reset_cs_ranges(fd);
 	futex_set_vdso_cs_range(fd, 0,
@@ -44,7 +44,7 @@ static int vdso_mremap(const struct vm_special_mapping *sm,
 		       struct vm_area_struct *vma)
 {
 	current->mm->context.vdso_base = vma->vm_start;
-	vdso_futex_robust_unlock_update_ips();
+	vdso_futex_robust_unlock_update_ips(current->mm);
 	return 0;
 }
 
@@ -60,10 +60,10 @@ int vdso_getcpu_init(void)
 }
 early_initcall(vdso_getcpu_init); /* Must be called before SMP init */
 
-static int map_vdso(unsigned long addr, unsigned long vdso_mapping_len)
+static int map_vdso(struct mm_struct *mm, struct task_struct *tsk,
+		    unsigned long addr, unsigned long vdso_mapping_len)
 {
 	unsigned long vvar_start, vdso_text_start, vdso_text_len;
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	int rc;
 
@@ -72,7 +72,7 @@ static int map_vdso(unsigned long addr, unsigned long vdso_mapping_len)
 		return -EINTR;
 
 	vdso_text_len = vdso_end - vdso_start;
-	vvar_start = get_unmapped_area(NULL, addr, vdso_mapping_len, 0, 0);
+	vvar_start = get_unmapped_area_for(mm, tsk, addr, vdso_mapping_len);
 	rc = vvar_start;
 	if (IS_ERR_VALUE(vvar_start))
 		goto out;
@@ -90,8 +90,8 @@ static int map_vdso(unsigned long addr, unsigned long vdso_mapping_len)
 		do_munmap(mm, vvar_start, PAGE_SIZE, NULL);
 		rc = PTR_ERR(vma);
 	} else {
-		current->mm->context.vdso_base = vdso_text_start;
-		vdso_futex_robust_unlock_update_ips();
+		mm->context.vdso_base = vdso_text_start;
+		vdso_futex_robust_unlock_update_ips(mm);
 		rc = 0;
 	}
 out:
@@ -134,14 +134,15 @@ unsigned long vdso_size(void)
 	return vdso_text_size() + VDSO_NR_PAGES * PAGE_SIZE;
 }
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
 	unsigned long addr = VDSO_BASE;
 	unsigned long size = vdso_size();
 
-	if (current->flags & PF_RANDOMIZE)
-		addr = vdso_addr(current->mm->start_stack + PAGE_SIZE, size);
-	return map_vdso(addr, size);
+	if (mm_randomize(mm, bprm->task))
+		addr = vdso_addr(mm->start_stack + PAGE_SIZE, size);
+	return map_vdso(mm, bprm->task, addr, size);
 }
 
 static struct page ** __init vdso_setup_pages(void *start, void *end)

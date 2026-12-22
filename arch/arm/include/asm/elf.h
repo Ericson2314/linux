@@ -144,12 +144,14 @@ extern void elf_set_personality(const struct elf32_hdr *);
 #define ARCH_DLINFO						\
 do {								\
 	NEW_AUX_ENT(AT_SYSINFO_EHDR,				\
-		    (elf_addr_t)current->mm->context.vdso);	\
+		    (elf_addr_t)mm->context.vdso);	\
 } while (0)
 #endif
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES 1
 struct linux_binprm;
-int arch_setup_additional_pages(struct linux_binprm *, int);
+struct mm_struct;
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp);
 #endif
 
 #endif

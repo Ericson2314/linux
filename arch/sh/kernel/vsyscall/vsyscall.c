@@ -7,6 +7,7 @@
  * vDSO randomization
  * Copyright(C) 2005-2006, Red Hat, Inc., Ingo Molnar
  */
+#include <linux/binfmts.h>
 #include <linux/mm.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -80,9 +81,9 @@ static int __init vm_sysctl_init(void)
 fs_initcall(vm_sysctl_init);
 
 /* Setup a VMA at program startup for the vsyscall page */
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	unsigned long addr;
 	int ret;
@@ -90,7 +91,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
 
-	addr = get_unmapped_area(NULL, 0, PAGE_SIZE, 0, 0);
+	addr = get_unmapped_area_for(mm, bprm->task, 0, PAGE_SIZE);
 	if (IS_ERR_VALUE(addr)) {
 		ret = addr;
 		goto up_fail;
@@ -105,7 +106,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 	if (IS_ERR(vma))
 		goto up_fail;
 
-	current->mm->context.vdso = (void *)addr;
+	mm->context.vdso = (void *)addr;
 	ret = 0;
 
 up_fail:

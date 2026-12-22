@@ -353,10 +353,11 @@ struct pt_regs;	/* forward declaration... */
 
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES 1
 struct linux_binprm;
+struct mm_struct;
 extern int arch_setup_additional_pages(struct linux_binprm *bprm,
-					int executable_stack);
+				struct mm_struct *mm, int executable_stack);
 #define VDSO_AUX_ENT(a, b) NEW_AUX_ENT(a, b)
-#define VDSO_CURRENT_BASE current->mm->context.vdso_base
+#define VDSO_CURRENT_BASE mm->context.vdso_base
 
 #define ARCH_DLINFO						\
 do {								\

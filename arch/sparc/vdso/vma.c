@@ -8,6 +8,7 @@
  * Copyright (c) 2017 Oracle and/or its affiliates. All rights reserved.
  */
 
+#include <linux/binfmts.h>
 #include <linux/mm.h>
 #include <linux/err.h>
 #include <linux/sched.h>
@@ -118,11 +119,11 @@ static unsigned long vdso_addr(unsigned long start, unsigned int len)
 
 static_assert(VDSO_NR_PAGES == __VDSO_PAGES);
 
-static int map_vdso(const struct vdso_image *image,
-		struct vm_special_mapping *vdso_mapping)
+static int map_vdso(struct mm_struct *mm, struct task_struct *tsk,
+		    const struct vdso_image *image,
+		    struct vm_special_mapping *vdso_mapping)
 {
 	const size_t area_size = image->size + VDSO_NR_PAGES * PAGE_SIZE;
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	unsigned long text_start, addr = 0;
 	int ret = 0;
@@ -133,22 +134,22 @@ static int map_vdso(const struct vdso_image *image,
 	 * First, get an unmapped region: then randomize it, and make sure that
 	 * region is free.
 	 */
-	if (current->flags & PF_RANDOMIZE) {
-		addr = get_unmapped_area(NULL, 0, area_size, 0, 0);
+	if (mm_randomize(mm, tsk)) {
+		addr = get_unmapped_area_for(mm, tsk, 0, area_size);
 		if (IS_ERR_VALUE(addr)) {
 			ret = addr;
 			goto up_fail;
 		}
 		addr = vdso_addr(addr, area_size);
 	}
-	addr = get_unmapped_area(NULL, addr, area_size, 0, 0);
+	addr = get_unmapped_area_for(mm, tsk, addr, area_size);
 	if (IS_ERR_VALUE(addr)) {
 		ret = addr;
 		goto up_fail;
 	}
 
 	text_start = addr + VDSO_NR_PAGES * PAGE_SIZE;
-	current->mm->context.vdso = (void __user *)text_start;
+	mm->context.vdso = (void __user *)text_start;
 
 	/*
 	 * MAYWRITE to allow gdb to COW and set breakpoints
@@ -174,13 +175,14 @@ static int map_vdso(const struct vdso_image *image,
 
 up_fail:
 	if (ret)
-		current->mm->context.vdso = NULL;
+		mm->context.vdso = NULL;
 
 	mmap_write_unlock(mm);
 	return ret;
 }
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
 
 	if (!vdso_enabled)
@@ -188,11 +190,11 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 
 #if defined CONFIG_COMPAT
 	if (!(is_32bit_task()))
-		return map_vdso(&vdso_image_64_builtin, &vdso_mapping64);
+		return map_vdso(mm, bprm->task, &vdso_image_64_builtin, &vdso_mapping64);
 	else
-		return map_vdso(&vdso_image_32_builtin, &vdso_mapping32);
+		return map_vdso(mm, bprm->task, &vdso_image_32_builtin, &vdso_mapping32);
 #else
-	return map_vdso(&vdso_image_64_builtin, &vdso_mapping64);
+	return map_vdso(mm, bprm->task, &vdso_image_64_builtin, &vdso_mapping64);
 #endif
 
 }

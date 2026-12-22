@@ -382,7 +382,8 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	if (retval < 0)
 		goto error;
 #ifdef ARCH_HAS_SETUP_ADDITIONAL_PAGES
-	retval = arch_setup_additional_pages(bprm, !!interpreter_name);
+	retval = arch_setup_additional_pages(bprm, current->mm,
+					     !!interpreter_name);
 	if (retval < 0)
 		goto error;
 #endif

@@ -461,13 +461,14 @@ extern const char *__elf_base_platform;
 #define ARCH_DLINFO							\
 do {									\
 	NEW_AUX_ENT(AT_SYSINFO_EHDR,					\
-		    (unsigned long)current->mm->context.vdso);		\
+		    (unsigned long)mm->context.vdso);		\
 } while (0)
 
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES 1
 struct linux_binprm;
+struct mm_struct;
 extern int arch_setup_additional_pages(struct linux_binprm *bprm,
-				       int uses_interp);
+				struct mm_struct *mm, int uses_interp);
 
 #ifdef CONFIG_MIPS_FP_SUPPORT
 

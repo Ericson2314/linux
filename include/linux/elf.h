@@ -41,14 +41,8 @@
 #endif
 
 #if defined(ARCH_HAS_SETUP_ADDITIONAL_PAGES) && !defined(ARCH_SETUP_ADDITIONAL_PAGES)
-#define ARCH_SETUP_ADDITIONAL_PAGES(bprm, ex, interpreter) \
-	arch_setup_additional_pages(bprm, interpreter)
-#endif
-
-/* For architectures whose vdso setup only maps into current->mm. */
-#if defined(ARCH_HAS_SETUP_ADDITIONAL_PAGES) && !defined(ARCH_SETUP_ADDITIONAL_PAGES_MM)
-#define ARCH_SETUP_ADDITIONAL_PAGES_MM(bprm, mm, tsk, ex, interpreter) \
-	ARCH_SETUP_ADDITIONAL_PAGES(bprm, ex, interpreter)
+#define ARCH_SETUP_ADDITIONAL_PAGES(bprm, mm, ex, interpreter) \
+	arch_setup_additional_pages(bprm, mm, interpreter)
 #endif
 
 #define ELF32_GNU_PROPERTY_ALIGN	4

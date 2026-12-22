@@ -236,12 +236,14 @@ do {								\
 #define ARCH_DLINFO							\
 do {									\
 	NEW_AUX_ENT(AT_SYSINFO_EHDR,					\
-		    (unsigned long)current->mm->context.vdso_base);	\
+		    (unsigned long)mm->context.vdso_base);	\
 } while (0)
 
 struct linux_binprm;
+struct mm_struct;
 
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES 1
-int arch_setup_additional_pages(struct linux_binprm *, int);
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp);
 
 #endif

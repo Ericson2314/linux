@@ -65,11 +65,11 @@ static int __init init_vdso(void)
 }
 subsys_initcall(init_vdso);
 
-static unsigned long vdso_base(void)
+static unsigned long vdso_base(struct linux_binprm *bprm, struct mm_struct *mm)
 {
 	unsigned long base = STACK_TOP;
 
-	if (current->flags & PF_RANDOMIZE) {
+	if (mm_randomize(mm, bprm->task)) {
 		base += get_random_u32_below(VDSO_RANDOMIZE_SIZE);
 		base = PAGE_ALIGN(base);
 	}
@@ -77,13 +77,13 @@ static unsigned long vdso_base(void)
 	return base;
 }
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
 	int ret;
 	unsigned long size, data_addr, vdso_addr;
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
-	struct loongarch_vdso_info *info = current->thread.vdso;
+	struct loongarch_vdso_info *info = &vdso_info;
 
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
@@ -94,7 +94,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 	 */
 	size = VVAR_SIZE + info->size;
 
-	data_addr = get_unmapped_area(NULL, vdso_base(), size, 0, 0);
+	data_addr = get_unmapped_area_for(mm, bprm->task, vdso_base(bprm, mm), size);
 	if (IS_ERR_VALUE(data_addr)) {
 		ret = data_addr;
 		goto out;

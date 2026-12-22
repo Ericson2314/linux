@@ -57,7 +57,7 @@ static int __init init_vdso(void)
 }
 subsys_initcall(init_vdso);
 
-static unsigned long vdso_base(void)
+static unsigned long vdso_base(struct linux_binprm *bprm, struct mm_struct *mm)
 {
 	unsigned long base = STACK_TOP;
 
@@ -66,7 +66,7 @@ static unsigned long vdso_base(void)
 		base += PAGE_SIZE;
 	}
 
-	if (current->flags & PF_RANDOMIZE) {
+	if (mm_randomize(mm, bprm->task)) {
 		base += get_random_u32_below(VDSO_RANDOMIZE_SIZE);
 		base = PAGE_ALIGN(base);
 	}
@@ -74,10 +74,10 @@ static unsigned long vdso_base(void)
 	return base;
 }
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
 	struct mips_vdso_image *image = current->thread.abi->vdso;
-	struct mm_struct *mm = current->mm;
 	unsigned long gic_size, size, base, data_addr, vdso_addr, gic_pfn, gic_base;
 	struct vm_area_struct *vma;
 	int ret;
@@ -89,9 +89,10 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 		unsigned long unused;
 
 		/* Map delay slot emulation page */
-		base = do_mmap(NULL, STACK_TOP, PAGE_SIZE, PROT_READ | PROT_EXEC,
-			       MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED,
-			       EMPTY_VMA_FLAGS, 0, &unused, NULL);
+		base = __do_mmap(mm, bprm->task, NULL, STACK_TOP, PAGE_SIZE,
+				 PROT_READ | PROT_EXEC,
+				 MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED,
+				 EMPTY_VMA_FLAGS, 0, &unused, NULL);
 		if (IS_ERR_VALUE(base)) {
 			ret = base;
 			goto out;
@@ -116,7 +117,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 	if (cpu_has_dc_aliases)
 		size += shm_align_mask + 1;
 
-	base = get_unmapped_area(NULL, vdso_base(), size, 0, 0);
+	base = get_unmapped_area_for(mm, bprm->task, vdso_base(bprm, mm), size);
 	if (IS_ERR_VALUE(base)) {
 		ret = base;
 		goto out;

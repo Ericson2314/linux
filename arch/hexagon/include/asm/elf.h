@@ -209,8 +209,9 @@ do {					\
 
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES 1
 struct linux_binprm;
+struct mm_struct;
 extern int arch_setup_additional_pages(struct linux_binprm *bprm,
-				       int uses_interp);
+				struct mm_struct *mm, int uses_interp);
 
 
 #endif

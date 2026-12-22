@@ -414,27 +414,12 @@ struct linux_binprm;
 
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES 1
 extern int arch_setup_additional_pages(struct linux_binprm *bprm,
-				       int uses_interp);
+				struct mm_struct *mm, int uses_interp);
 extern int compat_arch_setup_additional_pages(struct linux_binprm *bprm,
-					      int uses_interp, bool x32);
-#define COMPAT_ARCH_SETUP_ADDITIONAL_PAGES(bprm, ex, interpreter)	\
-	compat_arch_setup_additional_pages(bprm, interpreter,		\
+				struct mm_struct *mm, int uses_interp, bool x32);
+#define COMPAT_ARCH_SETUP_ADDITIONAL_PAGES(bprm, mm, ex, interpreter)	\
+	compat_arch_setup_additional_pages(bprm, mm, interpreter,	\
 					   (ex->e_machine == EM_X86_64))
-
-struct mm_struct;
-extern int arch_setup_additional_pages_mm(struct linux_binprm *bprm,
-					  struct mm_struct *mm,
-					  struct task_struct *tsk,
-					  int uses_interp);
-#define ARCH_SETUP_ADDITIONAL_PAGES_MM(bprm, mm, tsk, ex, interpreter)	\
-	arch_setup_additional_pages_mm(bprm, mm, tsk, interpreter)
-extern int compat_arch_setup_additional_pages_mm(struct linux_binprm *bprm,
-						 struct mm_struct *mm,
-						 struct task_struct *tsk,
-						 int uses_interp, bool x32);
-#define COMPAT_ARCH_SETUP_ADDITIONAL_PAGES_MM(bprm, mm, tsk, ex, interpreter) \
-	compat_arch_setup_additional_pages_mm(bprm, mm, tsk, interpreter,	\
-					      (ex->e_machine == EM_X86_64))
 
 extern bool arch_syscall_is_vdso_sigreturn(struct pt_regs *regs);
 

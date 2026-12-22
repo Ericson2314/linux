@@ -160,7 +160,7 @@ typedef struct user_fpsimd_state elf_fpregset_t;
 #define ARCH_DLINFO							\
 do {									\
 	NEW_AUX_ENT(AT_SYSINFO_EHDR,					\
-		    (elf_addr_t)current->mm->context.vdso);		\
+		    (elf_addr_t)mm->context.vdso);		\
 									\
 	/*								\
 	 * Should always be nonzero unless there's a kernel bug.	\
@@ -175,8 +175,9 @@ do {									\
 
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES
 struct linux_binprm;
+struct mm_struct;
 extern int arch_setup_additional_pages(struct linux_binprm *bprm,
-				       int uses_interp);
+				struct mm_struct *mm, int uses_interp);
 
 /* 1GB of VA */
 #ifdef CONFIG_COMPAT
@@ -219,17 +220,17 @@ do {									\
 	/*								\
 	 * Note that we use Elf64_Off instead of elf_addr_t because	\
 	 * elf_addr_t in compat is defined as Elf32_Addr and casting	\
-	 * current->mm->context.vdso to it triggers a cast warning of	\
+	 * mm->context.vdso to it triggers a cast warning of	\
 	 * cast from pointer to integer of different size.		\
 	 */								\
 	NEW_AUX_ENT(AT_SYSINFO_EHDR,					\
-			(Elf64_Off)current->mm->context.vdso);		\
+			(Elf64_Off)mm->context.vdso);		\
 } while (0)
 #else
 #define COMPAT_ARCH_DLINFO
 #endif
 extern int aarch32_setup_additional_pages(struct linux_binprm *bprm,
-					  int uses_interp);
+				struct mm_struct *mm, int uses_interp);
 #define compat_arch_setup_additional_pages \
 					aarch32_setup_additional_pages
 

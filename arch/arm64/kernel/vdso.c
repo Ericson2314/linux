@@ -7,6 +7,7 @@
  * Author: Will Deacon <will.deacon@arm.com>
  */
 
+#include <linux/binfmts.h>
 #include <linux/cache.h>
 #include <linux/clocksource.h>
 #include <linux/elf.h>
@@ -97,8 +98,7 @@ static int __init __vdso_init(enum vdso_abi abi)
 
 static int __setup_additional_pages(enum vdso_abi abi,
 				    struct mm_struct *mm,
-				    struct linux_binprm *bprm,
-				    int uses_interp)
+				    struct linux_binprm *bprm)
 {
 	unsigned long vdso_base, vdso_text_len, vdso_mapping_len;
 	unsigned long gp_flags = 0;
@@ -110,7 +110,7 @@ static int __setup_additional_pages(enum vdso_abi abi,
 	/* Be sure to map the data page */
 	vdso_mapping_len = vdso_text_len + VDSO_NR_PAGES * PAGE_SIZE;
 
-	vdso_base = get_unmapped_area(NULL, 0, vdso_mapping_len, 0, 0);
+	vdso_base = get_unmapped_area_for(mm, bprm->task, 0, vdso_mapping_len);
 	if (IS_ERR_VALUE(vdso_base)) {
 		ret = ERR_PTR(vdso_base);
 		goto up_fail;
@@ -261,12 +261,13 @@ static int aarch32_kuser_helpers_setup(struct mm_struct *mm)
 	return PTR_ERR_OR_ZERO(ret);
 }
 
-static int aarch32_sigreturn_setup(struct mm_struct *mm)
+static int aarch32_sigreturn_setup(struct linux_binprm *bprm,
+				   struct mm_struct *mm)
 {
 	unsigned long addr;
 	void *ret;
 
-	addr = get_unmapped_area(NULL, 0, PAGE_SIZE, 0, 0);
+	addr = get_unmapped_area_for(mm, bprm->task, 0, PAGE_SIZE);
 	if (IS_ERR_VALUE(addr)) {
 		ret = ERR_PTR(addr);
 		goto out;
@@ -290,9 +291,9 @@ out:
 	return PTR_ERR_OR_ZERO(ret);
 }
 
-int aarch32_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int aarch32_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
-	struct mm_struct *mm = current->mm;
 	int ret;
 
 	if (mmap_write_lock_killable(mm))
@@ -303,13 +304,12 @@ int aarch32_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 		goto out;
 
 	if (IS_ENABLED(CONFIG_COMPAT_VDSO)) {
-		ret = __setup_additional_pages(VDSO_ABI_AA32, mm, bprm,
-					       uses_interp);
+		ret = __setup_additional_pages(VDSO_ABI_AA32, mm, bprm);
 		if (ret)
 			goto out;
 	}
 
-	ret = aarch32_sigreturn_setup(mm);
+	ret = aarch32_sigreturn_setup(bprm, mm);
 out:
 	mmap_write_unlock(mm);
 	return ret;
@@ -329,15 +329,15 @@ static int __init vdso_init(void)
 }
 arch_initcall(vdso_init);
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+int arch_setup_additional_pages(struct linux_binprm *bprm,
+				struct mm_struct *mm, int uses_interp)
 {
-	struct mm_struct *mm = current->mm;
 	int ret;
 
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
 
-	ret = __setup_additional_pages(VDSO_ABI_AA64, mm, bprm, uses_interp);
+	ret = __setup_additional_pages(VDSO_ABI_AA64, mm, bprm);
 	mmap_write_unlock(mm);
 
 	return ret;

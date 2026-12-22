@@ -38,10 +38,9 @@ static int __init vdso_init(void)
 arch_initcall(vdso_init);
 
 int arch_setup_additional_pages(struct linux_binprm *bprm,
-	int uses_interp)
+				struct mm_struct *mm, int uses_interp)
 {
 	struct vm_area_struct *vma;
-	struct mm_struct *mm = current->mm;
 	unsigned long vdso_base, vdso_len;
 	int ret;
 	static struct vm_special_mapping vdso_mapping = {
@@ -51,7 +50,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm,
 	vdso_len = vdso_pages << PAGE_SHIFT;
 
 	mmap_write_lock(mm);
-	vdso_base = get_unmapped_area(NULL, 0, vdso_len, 0, 0);
+	vdso_base = get_unmapped_area_for(mm, bprm->task, 0, vdso_len);
 	if (IS_ERR_VALUE(vdso_base)) {
 		ret = vdso_base;
 		goto end;
