@@ -2815,6 +2815,65 @@ fork_out:
 	return ERR_PTR(retval);
 }
 
+/**
+ * fork_alloc_embryo - build a process to be started later
+ * @args: its state; @args->embryo must be set
+ *
+ * The process has the given state and otherwise starts out like a child of
+ * current, except that all signals have their default disposition and are
+ * unblocked. The caller owns it, and may change it freely: it has no pid, is
+ * no one's child, and cannot be found.
+ *
+ * Return: the task, to be passed to fork_publish_embryo() or
+ * fork_free_embryo(), or an ERR_PTR().
+ */
+struct task_struct *fork_alloc_embryo(struct kernel_clone_args *args)
+{
+	struct task_struct *p;
+
+	p = fork_alloc_task(NUMA_NO_NODE, args);
+	if (IS_ERR(p))
+		return p;
+
+	p->group_leader = p;
+	flush_signal_handlers(p, 1);
+	sigemptyset(&p->blocked);
+	return p;
+}
+
+/**
+ * fork_publish_embryo - make an embryo a process
+ * @p: from fork_alloc_embryo()
+ * @pid: its pid, in its pid namespace
+ * @args: the exit signal and flags
+ *
+ * The process becomes a child of current. It runs once woken up with
+ * wake_up_new_task().
+ *
+ * Return: 0, or an error, after which it is still an embryo.
+ */
+int fork_publish_embryo(struct task_struct *p, struct pid *pid,
+			struct kernel_clone_args *args)
+{
+	struct multiprocess_signals delayed;
+	int retval;
+
+	retval = fork_delay_signals(&delayed, args->flags);
+	if (!retval)
+		retval = fork_publish_task(p, pid, 0, &delayed, args);
+	if (retval)
+		fork_undelay_signals(&delayed);
+	return retval;
+}
+
+/* Free a process from fork_alloc_embryo() that was never published. */
+void fork_free_embryo(struct task_struct *p)
+{
+	struct kernel_clone_args args = {};
+
+	fork_free_task(p, &args);
+}
+
 static inline void init_idle_pids(struct task_struct *idle)
 {
 	enum pid_type type;
