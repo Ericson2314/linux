@@ -282,11 +282,11 @@ unsigned long get_fb_unmapped_area(struct file *filp,
 EXPORT_SYMBOL(get_fb_unmapped_area);
 
 /* Essentially the same as PowerPC.  */
-static unsigned long mmap_rnd(struct task_struct *tsk)
+static unsigned long mmap_rnd(struct mm_struct *mm, struct task_struct *tsk)
 {
 	unsigned long rnd = 0UL;
 
-	if (tsk->flags & PF_RANDOMIZE) {
+	if (mm_randomize(mm, tsk)) {
 		unsigned long val = get_random_long();
 		if (test_tsk_thread_flag(tsk, TIF_32BIT))
 			rnd = (val % (1UL << (23UL-PAGE_SHIFT)));
@@ -299,7 +299,7 @@ static unsigned long mmap_rnd(struct task_struct *tsk)
 void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 			   const struct rlimit *rlim_stack)
 {
-	unsigned long random_factor = mmap_rnd(tsk);
+	unsigned long random_factor = mmap_rnd(mm, tsk);
 	unsigned long gap;
 
 	/*
@@ -308,7 +308,7 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 	 */
 	gap = rlim_stack->rlim_cur;
 	if (!test_tsk_thread_flag(tsk, TIF_32BIT) ||
-	    (tsk->personality & ADDR_COMPAT_LAYOUT) ||
+	    (mm_personality(mm, tsk) & ADDR_COMPAT_LAYOUT) ||
 	    gap == RLIM_INFINITY ||
 	    sysctl_legacy_va_layout) {
 		mm->mmap_base = TASK_UNMAPPED_BASE + random_factor;

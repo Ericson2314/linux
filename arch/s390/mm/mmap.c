@@ -19,17 +19,18 @@
 #include <linux/hugetlb.h>
 #include <asm/elf.h>
 
-static unsigned long stack_maxrandom_size(struct task_struct *tsk)
+static unsigned long stack_maxrandom_size(struct mm_struct *mm,
+					  struct task_struct *tsk)
 {
-	if (!(tsk->flags & PF_RANDOMIZE))
+	if (!mm_randomize(mm, tsk))
 		return 0;
 	return STACK_RND_MASK << PAGE_SHIFT;
 }
 
-static inline int mmap_is_legacy(struct task_struct *tsk,
+static inline int mmap_is_legacy(struct mm_struct *mm, struct task_struct *tsk,
 				 const struct rlimit *rlim_stack)
 {
-	if (tsk->personality & ADDR_COMPAT_LAYOUT)
+	if (mm_personality(mm, tsk) & ADDR_COMPAT_LAYOUT)
 		return 1;
 	if (rlim_stack->rlim_cur == RLIM_INFINITY)
 		return 1;
@@ -46,11 +47,12 @@ static unsigned long mmap_base_legacy(unsigned long rnd)
 	return TASK_UNMAPPED_BASE + rnd;
 }
 
-static inline unsigned long mmap_base(struct task_struct *tsk, unsigned long rnd,
+static inline unsigned long mmap_base(struct mm_struct *mm,
+				      struct task_struct *tsk, unsigned long rnd,
 				      const struct rlimit *rlim_stack)
 {
 	unsigned long gap = rlim_stack->rlim_cur;
-	unsigned long pad = stack_maxrandom_size(tsk) + stack_guard_gap;
+	unsigned long pad = stack_maxrandom_size(mm, tsk) + stack_guard_gap;
 
 	/* Values close to RLIM_INFINITY can overflow. */
 	if (gap + pad > gap)
@@ -174,18 +176,18 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 {
 	unsigned long random_factor = 0UL;
 
-	if (tsk->flags & PF_RANDOMIZE)
+	if (mm_randomize(mm, tsk))
 		random_factor = arch_mmap_rnd();
 
 	/*
 	 * Fall back to the standard layout if the personality
 	 * bit is set, or if the expected stack growth is unlimited:
 	 */
-	if (mmap_is_legacy(tsk, rlim_stack)) {
+	if (mmap_is_legacy(mm, tsk, rlim_stack)) {
 		mm->mmap_base = mmap_base_legacy(random_factor);
 		mm_flags_clear(MMF_TOPDOWN, mm);
 	} else {
-		mm->mmap_base = mmap_base(tsk, random_factor, rlim_stack);
+		mm->mmap_base = mmap_base(mm, tsk, random_factor, rlim_stack);
 		mm_flags_set(MMF_TOPDOWN, mm);
 	}
 }

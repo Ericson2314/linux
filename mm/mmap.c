@@ -366,7 +366,7 @@ unsigned long __do_mmap(struct mm_struct *mm, struct task_struct *tsk,
 	 * (the exception is when the underlying filesystem is noexec
 	 *  mounted, in which case we don't add PROT_EXEC.)
 	 */
-	if ((prot & PROT_READ) && (tsk->personality & READ_IMPLIES_EXEC))
+	if ((prot & PROT_READ) && (mm_personality(mm, tsk) & READ_IMPLIES_EXEC))
 		if (!(file && path_noexec(&file->f_path)))
 			prot |= PROT_EXEC;
 
@@ -865,7 +865,7 @@ __get_unmapped_area(struct file *file,
 		return error;
 
 	/* Careful about overflows.. */
-	if (len > TASK_SIZE_OF(tsk))
+	if (len > mm_task_size(mm, tsk))
 		return -ENOMEM;
 
 	if (file) {
@@ -898,7 +898,7 @@ __get_unmapped_area(struct file *file,
 	if (IS_ERR_VALUE(addr))
 		return addr;
 
-	if (addr > TASK_SIZE_OF(tsk) - len)
+	if (addr > mm_task_size(mm, tsk) - len)
 		return -ENOMEM;
 	if (offset_in_page(addr))
 		return -EINVAL;

@@ -18,6 +18,8 @@
 #define MM_CONTEXT_FORCE_TAGGED_SVA	3
 /* Tracks mm_cpumask */
 #define MM_CONTEXT_NOTRACK		4
+/* Laid out for a 32-bit (ia32 or x32) program being loaded into it */
+#define MM_CONTEXT_ADDR32		5
 
 /*
  * x86 has arch-specific MMU state beyond what lives in mm_struct.

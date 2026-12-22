@@ -687,7 +687,7 @@ static struct vm_area_struct *find_vma_exact(struct mm_struct *mm,
  * determine whether a mapping should be permitted and, if so, what sort of
  * mapping we're capable of supporting
  */
-static int validate_mmap_request(struct task_struct *tsk,
+static int validate_mmap_request(struct mm_struct *mm, struct task_struct *tsk,
 				 struct file *file,
 				 unsigned long addr,
 				 unsigned long len,
@@ -809,7 +809,7 @@ static int validate_mmap_request(struct task_struct *tsk,
 				return -EPERM;
 		} else if ((prot & PROT_READ) && !(prot & PROT_EXEC)) {
 			/* handle implication of PROT_EXEC by PROT_READ */
-			if (tsk->personality & READ_IMPLIES_EXEC) {
+			if (mm_personality(mm, tsk) & READ_IMPLIES_EXEC) {
 				if (capabilities & NOMMU_MAP_EXEC)
 					prot |= PROT_EXEC;
 			}
@@ -828,7 +828,7 @@ static int validate_mmap_request(struct task_struct *tsk,
 
 		/* handle PROT_EXEC implication by PROT_READ */
 		if ((prot & PROT_READ) &&
-		    (tsk->personality & READ_IMPLIES_EXEC))
+		    (mm_personality(mm, tsk) & READ_IMPLIES_EXEC))
 			prot |= PROT_EXEC;
 	}
 
@@ -1034,7 +1034,7 @@ unsigned long __do_mmap(struct mm_struct *mm, struct task_struct *tsk,
 
 	/* decide whether we should attempt the mapping, and if so what sort of
 	 * mapping */
-	ret = validate_mmap_request(tsk, file, addr, len, prot, flags, pgoff,
+	ret = validate_mmap_request(mm, tsk, file, addr, len, prot, flags, pgoff,
 				    &capabilities);
 	if (ret < 0)
 		return ret;

@@ -1238,6 +1238,13 @@ struct mm_struct {
 		unsigned long mmap_compat_legacy_base;
 #endif
 		unsigned long task_size;	/* size of task vm space */
+		/*
+		 * The personality and randomization of the program being
+		 * loaded into this mm, which mapping into it follows until
+		 * exec installs the mm in its task; see mm_personality().
+		 */
+		unsigned int exec_personality;
+		bool exec_randomize;
 		pgd_t * pgd;
 
 #ifdef CONFIG_MEMBARRIER

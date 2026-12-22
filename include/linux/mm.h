@@ -924,6 +924,30 @@ static inline void assert_fault_locked(const struct vm_fault *vmf)
 		mmap_assert_locked(vmf->vma->vm_mm);
 }
 
+/*
+ * The personality and randomization that mapping into @mm for @tsk follows:
+ * @tsk's own once @mm is its address space, or those of the program being
+ * loaded into @mm until then.
+ */
+static inline unsigned int mm_personality(const struct mm_struct *mm,
+					  const struct task_struct *tsk)
+{
+	return mm == tsk->mm ? tsk->personality : mm->exec_personality;
+}
+
+static inline bool mm_randomize(const struct mm_struct *mm,
+				const struct task_struct *tsk)
+{
+	return mm == tsk->mm ? tsk->flags & PF_RANDOMIZE : mm->exec_randomize;
+}
+
+/* The size of the address space @mm is for, as mm_personality(). */
+static inline unsigned long mm_task_size(const struct mm_struct *mm,
+					 struct task_struct *tsk)
+{
+	return mm == tsk->mm ? TASK_SIZE_OF(tsk) : mm->task_size;
+}
+
 static inline bool mm_flags_test(int flag, const struct mm_struct *mm)
 {
 	return test_bit(flag, ACCESS_PRIVATE(&mm->flags, __mm_flags));

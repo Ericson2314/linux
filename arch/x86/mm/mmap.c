@@ -28,9 +28,39 @@ struct va_alignment __read_mostly va_align = {
 	.flags = -1,
 };
 
+/* The size of a 32-bit address space under @personality. */
+unsigned long __task_size_32bit(unsigned int personality)
+{
+#ifdef CONFIG_X86_64
+	return (personality & ADDR_LIMIT_3GB) ? 0xc0000000 : 0xFFFFe000;
+#else
+	return IA32_PAGE_OFFSET;
+#endif
+}
+
 unsigned long task_size_32bit(void)
 {
-	return IA32_PAGE_OFFSET;
+	return __task_size_32bit(current->personality);
+}
+
+/*
+ * Mapping into @mm for @tsk follows @tsk once @mm is its address space, and
+ * until then the program being loaded into @mm: see mm_personality().
+ */
+bool mm_mmap_is_ia32(struct mm_struct *mm, struct task_struct *tsk)
+{
+	if (mm == tsk->mm)
+		return task_mmap_is_ia32(tsk);
+	return IS_ENABLED(CONFIG_X86_32) ||
+	       (IS_ENABLED(CONFIG_COMPAT) &&
+		test_bit(MM_CONTEXT_ADDR32, &mm->context.flags));
+}
+
+bool mm_in_32bit_syscall(struct mm_struct *mm, struct task_struct *tsk)
+{
+	if (mm == tsk->mm)
+		return task_in_32bit_syscall(tsk);
+	return mm_mmap_is_ia32(mm, tsk);
 }
 
 unsigned long task_size_64bit(int full_addr_space)
@@ -38,12 +68,14 @@ unsigned long task_size_64bit(int full_addr_space)
 	return full_addr_space ? TASK_SIZE_MAX : DEFAULT_MAP_WINDOW;
 }
 
-static unsigned long stack_maxrandom_size(struct task_struct *tsk,
+static unsigned long stack_maxrandom_size(struct mm_struct *mm,
+					  struct task_struct *tsk,
 					  unsigned long task_size)
 {
 	unsigned long max = 0;
-	if (tsk->flags & PF_RANDOMIZE) {
-		max = (-1UL) & __STACK_RND_MASK(task_size == task_size_32bit());
+	if (mm_randomize(mm, tsk)) {
+		max = (-1UL) & __STACK_RND_MASK(task_size ==
+			__task_size_32bit(mm_personality(mm, tsk)));
 		max <<= PAGE_SHIFT;
 	}
 
@@ -60,32 +92,33 @@ static unsigned long stack_maxrandom_size(struct task_struct *tsk,
 
 #define SIZE_128M    (128 * 1024 * 1024UL)
 
-static int mmap_is_legacy(struct task_struct *tsk)
+static int mmap_is_legacy(struct mm_struct *mm, struct task_struct *tsk)
 {
-	if (tsk->personality & ADDR_COMPAT_LAYOUT)
+	if (mm_personality(mm, tsk) & ADDR_COMPAT_LAYOUT)
 		return 1;
 
 	return sysctl_legacy_va_layout;
 }
 
-static unsigned long arch_rnd(struct task_struct *tsk, unsigned int rndbits)
+static unsigned long arch_rnd(struct mm_struct *mm, struct task_struct *tsk,
+			      unsigned int rndbits)
 {
-	if (!(tsk->flags & PF_RANDOMIZE))
+	if (!mm_randomize(mm, tsk))
 		return 0;
 	return (get_random_long() & ((1UL << rndbits) - 1)) << PAGE_SHIFT;
 }
 
 unsigned long arch_mmap_rnd(void)
 {
-	return arch_rnd(current, mmap_is_ia32() ? mmap32_rnd_bits : mmap64_rnd_bits);
+	return arch_rnd(current->mm, current, mmap_is_ia32() ? mmap32_rnd_bits : mmap64_rnd_bits);
 }
 
-static unsigned long mmap_base(struct task_struct *tsk,
+static unsigned long mmap_base(struct mm_struct *mm, struct task_struct *tsk,
 			       unsigned long rnd, unsigned long task_size,
 			       const struct rlimit *rlim_stack)
 {
 	unsigned long gap = rlim_stack->rlim_cur;
-	unsigned long pad = stack_maxrandom_size(tsk, task_size) + stack_guard_gap;
+	unsigned long pad = stack_maxrandom_size(mm, tsk, task_size) + stack_guard_gap;
 
 	/* Values close to RLIM_INFINITY can overflow. */
 	if (gap + pad > gap)
@@ -110,27 +143,28 @@ static unsigned long mmap_legacy_base(unsigned long rnd,
  * This function, called very early during the creation of a new
  * process VM image, sets up which VM layout function to use:
  */
-static void arch_pick_mmap_base(struct task_struct *tsk, unsigned long *base, unsigned long *legacy_base,
+static void arch_pick_mmap_base(struct mm_struct *mm, struct task_struct *tsk,
+		unsigned long *base, unsigned long *legacy_base,
 		unsigned long random_factor, unsigned long task_size,
 		const struct rlimit *rlim_stack)
 {
 	*legacy_base = mmap_legacy_base(random_factor, task_size);
-	if (mmap_is_legacy(tsk))
+	if (mmap_is_legacy(mm, tsk))
 		*base = *legacy_base;
 	else
-		*base = mmap_base(tsk, random_factor, task_size, rlim_stack);
+		*base = mmap_base(mm, tsk, random_factor, task_size, rlim_stack);
 }
 
 void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 			   const struct rlimit *rlim_stack)
 {
-	if (mmap_is_legacy(tsk))
+	if (mmap_is_legacy(mm, tsk))
 		mm_flags_clear(MMF_TOPDOWN, mm);
 	else
 		mm_flags_set(MMF_TOPDOWN, mm);
 
-	arch_pick_mmap_base(tsk, &mm->mmap_base, &mm->mmap_legacy_base,
-			arch_rnd(tsk, mmap64_rnd_bits), task_size_64bit(0),
+	arch_pick_mmap_base(mm, tsk, &mm->mmap_base, &mm->mmap_legacy_base,
+			arch_rnd(mm, tsk, mmap64_rnd_bits), task_size_64bit(0),
 			rlim_stack);
 
 #ifdef CONFIG_HAVE_ARCH_COMPAT_MMAP_BASES
@@ -140,8 +174,9 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 	 * applications and 32bit applications. The 64bit syscall uses
 	 * mmap_base, the compat syscall uses mmap_compat_base.
 	 */
-	arch_pick_mmap_base(tsk, &mm->mmap_compat_base, &mm->mmap_compat_legacy_base,
-			arch_rnd(tsk, mmap32_rnd_bits), task_size_32bit(),
+	arch_pick_mmap_base(mm, tsk, &mm->mmap_compat_base,
+			&mm->mmap_compat_legacy_base, arch_rnd(mm, tsk, mmap32_rnd_bits),
+			__task_size_32bit(mm_personality(mm, tsk)),
 			rlim_stack);
 #endif
 }
@@ -150,7 +185,7 @@ unsigned long task_get_mmap_base(struct mm_struct *mm, struct task_struct *tsk,
 				 int is_legacy)
 {
 #ifdef CONFIG_HAVE_ARCH_COMPAT_MMAP_BASES
-	if (task_in_32bit_syscall(tsk)) {
+	if (mm_in_32bit_syscall(mm, tsk)) {
 		return is_legacy ? mm->mmap_compat_legacy_base
 				 : mm->mmap_compat_base;
 	}
@@ -201,10 +236,10 @@ unsigned long get_mmap_base(int is_legacy)
  * the failure of such a fixed mapping request, so the restriction is not
  * applied.
  */
-bool task_mmap_address_hint_valid(struct task_struct *tsk, unsigned long addr,
-				  unsigned long len)
+bool task_mmap_address_hint_valid(struct mm_struct *mm, struct task_struct *tsk,
+				  unsigned long addr, unsigned long len)
 {
-	if (TASK_SIZE_OF(tsk) - len < addr)
+	if (mm_task_size(mm, tsk) - len < addr)
 		return false;
 
 	return (addr > DEFAULT_MAP_WINDOW) == (addr + len > DEFAULT_MAP_WINDOW);
@@ -212,7 +247,7 @@ bool task_mmap_address_hint_valid(struct task_struct *tsk, unsigned long addr,
 
 bool mmap_address_hint_valid(unsigned long addr, unsigned long len)
 {
-	return task_mmap_address_hint_valid(current, addr, len);
+	return task_mmap_address_hint_valid(current->mm, current, addr, len);
 }
 
 /* Can we access it for direct reading/writing? Must be RAM: */
