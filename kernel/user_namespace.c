@@ -1297,6 +1297,72 @@ int proc_setgroups_show(struct seq_file *seq, void *v)
 	return 0;
 }
 
+/* Allow or deny setgroups() in @ns, as far as that can still be changed. */
+int userns_set_setgroups(struct user_namespace *ns, bool allowed)
+{
+	guard(mutex)(&userns_state_mutex);
+
+	if (allowed) {
+		/* Enabling setgroups after setgroups has been disabled
+		 * is not allowed.
+		 */
+		if (!(ns->flags & USERNS_SETGROUPS_ALLOWED))
+			return -EPERM;
+	} else {
+		/* Permanently disabling setgroups after setgroups has
+		 * been enabled by writing the gid_map is not allowed.
+		 */
+		if (ns->gid_map.nr_extents != 0)
+			return -EPERM;
+		ns->flags &= ~USERNS_SETGROUPS_ALLOWED;
+	}
+	return 0;
+}
+
+/**
+ * userns_set_id_map - set an id map of a user namespace
+ * @ns: the namespace, a child of that of current
+ * @cap_setid: CAP_SETUID for the user id map or CAP_SETGID for the group id map
+ * @extents: the map, with the lower ids being those of the parent namespace
+ * @nr_extents: their number
+ *
+ * As if current wrote the map to the uid_map or gid_map file of a process in
+ * @ns.
+ *
+ * Return: 0, or an error
+ */
+int userns_set_id_map(struct user_namespace *ns, int cap_setid,
+		      struct uid_gid_extent *extents, unsigned int nr_extents)
+{
+	struct user_namespace *parent = ns->parent;
+	bool uid = cap_setid == CAP_SETUID;
+	struct uid_gid_map *map = uid ? &ns->uid_map : &ns->gid_map;
+	struct uid_gid_map new_map = {};
+	unsigned int i;
+	int ret = 0;
+
+	if (parent != current_user_ns())
+		return -EPERM;
+	if (nr_extents > UID_GID_MAP_MAX_EXTENTS)
+		return -EINVAL;
+
+	guard(mutex)(&userns_state_mutex);
+
+	/* As for writes, it can only be set once. */
+	if (map->nr_extents != 0 || !opener_capable(current_cred(), ns, CAP_SYS_ADMIN))
+		return -EPERM;
+
+	for (i = 0; i < nr_extents && !ret; i++)
+		ret = map_add_extent(&new_map, &extents[i]);
+	if (!ret)
+		ret = map_install(current_cred(), ns, cap_setid, map,
+				  uid ? &parent->uid_map : &parent->gid_map,
+				  &new_map);
+	if (ret)
+		map_free_extents(&new_map);
+	return ret;
+}
+
 ssize_t proc_setgroups_write(struct file *file, const char __user *buf,
 			     size_t count, loff_t *ppos)
 {
@@ -1336,32 +1402,15 @@ ssize_t proc_setgroups_write(struct file *file, const char __user *buf,
 	if (*pos != '\0')
 		goto out;
 
-	ret = -EPERM;
-	mutex_lock(&userns_state_mutex);
-	if (setgroups_allowed) {
-		/* Enabling setgroups after setgroups has been disabled
-		 * is not allowed.
-		 */
-		if (!(ns->flags & USERNS_SETGROUPS_ALLOWED))
-			goto out_unlock;
-	} else {
-		/* Permanently disabling setgroups after setgroups has
-		 * been enabled by writing the gid_map is not allowed.
-		 */
-		if (ns->gid_map.nr_extents != 0)
-			goto out_unlock;
-		ns->flags &= ~USERNS_SETGROUPS_ALLOWED;
-	}
-	mutex_unlock(&userns_state_mutex);
+	ret = userns_set_setgroups(ns, setgroups_allowed);
+	if (ret)
+		goto out;
 
 	/* Report a successful write */
 	*ppos = count;
 	ret = count;
 out:
 	return ret;
-out_unlock:
-	mutex_unlock(&userns_state_mutex);
-	goto out;
 }
 
 bool userns_may_setgroups(const struct user_namespace *ns)
