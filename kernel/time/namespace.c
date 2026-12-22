@@ -197,7 +197,7 @@ static int timens_install(struct nsset *nsset, struct ns_common *new)
 		return -EUSERS;
 
 	if (!ns_capable(ns->user_ns, CAP_SYS_ADMIN) ||
-	    !ns_capable(nsset->cred->user_ns, CAP_SYS_ADMIN))
+	    !nsset_may_join(nsset))
 		return -EPERM;
 
 	get_time_ns(ns);

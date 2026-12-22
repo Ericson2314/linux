@@ -1544,7 +1544,7 @@ static int netns_install(struct nsset *nsset, struct ns_common *ns)
 	struct net *net = to_net_ns(ns);
 
 	if (!ns_capable(net->user_ns, CAP_SYS_ADMIN) ||
-	    !ns_capable(nsset->cred->user_ns, CAP_SYS_ADMIN))
+	    !nsset_may_join(nsset))
 		return -EPERM;
 
 	put_net(nsproxy->net_ns);
