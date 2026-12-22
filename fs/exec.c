@@ -1649,6 +1649,7 @@ static void free_bprm(struct linux_binprm *bprm)
 		fput(bprm->bpf_interp_file);
 	kfree(bprm->bpf_interp_arg);
 	kfree(bprm->fdpath);
+	kfree(bprm->commit_data);
 	kfree(bprm);
 }
 
@@ -1976,6 +1977,12 @@ static int exec_binprm(struct linux_binprm *bprm)
 		} else {
 			do_close_execat(exec);
 		}
+	}
+
+	if (bprm->commit) {
+		ret = bprm->commit(bprm);
+		if (ret < 0)
+			return ret;
 	}
 
 	audit_bprm(bprm);

@@ -883,6 +883,76 @@ static int parse_elf_properties(struct file *f, const struct elf_phdr *phdr,
 	return ret == -ENOENT ? 0 : ret;
 }
 
+/* What starting a loaded image takes, besides bprm. */
+struct elf_loaded {
+	struct arch_elf_state arch_state;
+	unsigned long entry;
+	unsigned long reloc_func_desc;
+	bool brk_moved;
+};
+
+/* Have current, already committed to the image, return to its entry point. */
+static void start_elf_binary(struct linux_binprm *bprm,
+			     const struct elf_loaded *loaded)
+{
+	struct elfhdr *elf_ex __maybe_unused = (struct elfhdr *)bprm->buf;
+	struct pt_regs *regs = current_pt_regs();
+	/* START_THREAD() may be a macro that modifies it. */
+	unsigned long entry = loaded->entry;
+
+#ifdef compat_brk_randomized
+	if (loaded->brk_moved)
+		current->brk_randomized = 1;
+#endif
+
+#ifdef ELF_PLAT_INIT
+	/*
+	 * The ABI may specify that certain registers be set up in special
+	 * ways (on i386 %edx is the address of a DT_FINI function, for
+	 * example.  In addition, it may also specify (eg, PowerPC64 ELF)
+	 * that the e_entry field is the address of the function descriptor
+	 * for the startup routine, rather than the address of the startup
+	 * routine itself.  This macro performs whatever initialization to
+	 * the regs structure is required as well as any relocations to the
+	 * function descriptor entries when executing dynamically links apps.
+	 */
+	ELF_PLAT_INIT(regs, loaded->reloc_func_desc);
+#endif
+
+	finalize_exec(bprm);
+	START_THREAD(elf_ex, regs, entry, bprm->p);
+}
+
+/* Give current the image load_elf_binary() staged in bprm->mm, and start it. */
+static int commit_elf_binary(struct linux_binprm *bprm)
+{
+	struct elfhdr *elf_ex __maybe_unused = (struct elfhdr *)bprm->buf;
+	struct elf_loaded *loaded = bprm->commit_data;
+	struct mm_struct *mm = bprm->mm;
+	int retval;
+
+	/* Flush all traces of the currently running executable */
+	retval = begin_new_exec(bprm);
+	if (retval)
+		return retval;
+
+	if (bprm->have_execfd) {
+		retval = fill_execfd_auxv(bprm, mm);
+		if (retval)
+			return retval;
+	}
+
+	/* Give current the ABI and personality the image was loaded for. */
+	TASK_SET_PERSONALITY2(current, *elf_ex, &loaded->arch_state);
+	current->personality = mm->exec_personality;
+	if (mm->exec_randomize)
+		current->flags |= PF_RANDOMIZE;
+
+	setup_new_exec(bprm);
+	start_elf_binary(bprm, loaded);
+	return 0;
+}
+
 static int load_elf_binary(struct linux_binprm *bprm)
 {
 	struct file *interpreter = NULL; /* to shut gcc up */
@@ -905,7 +975,7 @@ static int load_elf_binary(struct linux_binprm *bprm)
 	struct arch_elf_state arch_state = INIT_ARCH_ELF_STATE;
 	struct task_struct *tsk = current;
 	struct mm_struct *mm;
-	struct pt_regs *regs;
+	struct elf_loaded loaded;
 	const struct cred *old_cred = NULL;
 
 	retval = -ENOEXEC;
@@ -1078,9 +1148,10 @@ out_free_interp:
 
 		/*
 		 * Load the program into bprm->mm while current is untouched,
-		 * so that a failure is returned to the caller, and commit it
-		 * below. Mapping into mm follows the ABI, personality and
-		 * randomization recorded on it here: see mm_personality().
+		 * so that a failure is returned to the caller, and leave
+		 * committing to it to commit_elf_binary(). Mapping into mm
+		 * follows the ABI, personality and randomization recorded on it
+		 * here: see mm_personality().
 		 */
 		mm = bprm->mm;
 		retval = exec_prepare_creds(bprm);
@@ -1451,52 +1522,22 @@ out_free_interp:
 			mseal_mmap_page_zero(mm, tsk);
 	}
 
+	loaded = (struct elf_loaded) {
+		.arch_state	 = arch_state,
+		.entry		 = elf_entry,
+		.reloc_func_desc = reloc_func_desc,
+		.brk_moved	 = brk_moved,
+	};
+
 	if (IS_ENABLED(CONFIG_ARCH_HAS_STAGED_EXEC)) {
-		revert_creds(old_cred);
-		old_cred = NULL;
-
-		/* Flush all traces of the currently running executable */
-		retval = begin_new_exec(bprm);
-		if (retval)
+		bprm->commit_data = kmemdup(&loaded, sizeof(loaded), GFP_KERNEL);
+		retval = -ENOMEM;
+		if (!bprm->commit_data)
 			goto out;
-
-		if (bprm->have_execfd) {
-			retval = fill_execfd_auxv(bprm, mm);
-			if (retval)
-				goto out;
-		}
-
-		/* Give current the ABI and personality the image was loaded for. */
-		TASK_SET_PERSONALITY2(tsk, *elf_ex, &arch_state);
-		tsk->personality = mm->exec_personality;
-		if (mm->exec_randomize)
-			tsk->flags |= PF_RANDOMIZE;
-
-		setup_new_exec(bprm);
+		bprm->commit = commit_elf_binary;
+	} else {
+		start_elf_binary(bprm, &loaded);
 	}
-
-#ifdef compat_brk_randomized
-	if (brk_moved)
-		tsk->brk_randomized = 1;
-#endif
-
-	regs = current_pt_regs();
-#ifdef ELF_PLAT_INIT
-	/*
-	 * The ABI may specify that certain registers be set up in special
-	 * ways (on i386 %edx is the address of a DT_FINI function, for
-	 * example.  In addition, it may also specify (eg, PowerPC64 ELF)
-	 * that the e_entry field is the address of the function descriptor
-	 * for the startup routine, rather than the address of the startup
-	 * routine itself.  This macro performs whatever initialization to
-	 * the regs structure is required as well as any relocations to the
-	 * function descriptor entries when executing dynamically links apps.
-	 */
-	ELF_PLAT_INIT(regs, reloc_func_desc);
-#endif
-
-	finalize_exec(bprm);
-	START_THREAD(elf_ex, regs, elf_entry, bprm->p);
 	retval = 0;
 out:
 	if (old_cred)

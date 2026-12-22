@@ -88,6 +88,14 @@ struct linux_binprm {
 
 	struct rlimit rlim_stack; /* Saved RLIMIT_STACK used during exec. */
 
+	/*
+	 * A binfmt that loads the program into ->mm without changing current
+	 * leaves this for exec to call once: it makes current, which may be
+	 * another task than the one that loaded the program, run it.
+	 */
+	int (*commit)(struct linux_binprm *bprm);
+	void *commit_data;	/* for ->commit(); freed with the bprm */
+
 	char buf[BINPRM_BUF_SIZE];
 } __randomize_layout;
 
