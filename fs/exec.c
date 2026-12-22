@@ -1264,10 +1264,9 @@ int begin_new_exec(struct linux_binprm * bprm)
 	if (bprm->task != current)
 		return -ENOEXEC;
 
-	/* Once we are committed compute the creds */
-	retval = exec_prepare_creds(bprm);
-	if (retval)
-		return retval;
+	/* The program was loaded with the credentials it will have. */
+	if (WARN_ON_ONCE(!bprm->creds_prepared))
+		return -ENOEXEC;
 
 	/*
 	 * This tracepoint marks the point before flushing the old exec where
@@ -1515,8 +1514,8 @@ long exec_strnlen_mm(struct mm_struct *mm, unsigned long addr, long n)
 EXPORT_SYMBOL(exec_strnlen_mm);
 
 /*
- * Compute the credentials of the new program, before the point of no return.
- * begin_new_exec() does this itself unless it has been done already.
+ * Compute the credentials of the new program, for a loader to load it with. If
+ * it then leaves the program to another loader, they are not computed again.
  */
 int exec_prepare_creds(struct linux_binprm *bprm)
 {
@@ -1532,10 +1531,9 @@ int exec_prepare_creds(struct linux_binprm *bprm)
 EXPORT_SYMBOL(exec_prepare_creds);
 
 /*
- * Lay out bprm->mm for @tsk, for a loader that maps the new program before
- * committing it, once the ABI, personality and randomization recorded on the
- * mm are those of the new program; setup_new_exec() then leaves the layout
- * alone.
+ * Lay out bprm->mm for @tsk, for a loader to map the new program into, once the
+ * ABI, personality and randomization recorded on the mm are those of the new
+ * program.
  */
 void exec_stage_layout(struct linux_binprm *bprm, struct task_struct *tsk)
 {
@@ -1544,7 +1542,6 @@ void exec_stage_layout(struct linux_binprm *bprm, struct task_struct *tsk)
 		bprm->rlim_stack.rlim_cur = _STK_LIM;
 
 	arch_pick_mmap_layout(bprm->mm, tsk, &bprm->rlim_stack);
-	bprm->layout_staged = 1;
 }
 EXPORT_SYMBOL(exec_stage_layout);
 
@@ -1553,23 +1550,13 @@ void setup_new_exec(struct linux_binprm * bprm)
 	/* Setup things that can depend upon the personality */
 	struct task_struct *me = current;
 
-	if (!bprm->layout_staged)
-		arch_pick_mmap_layout(me->mm, me, &bprm->rlim_stack);
-
 	arch_setup_new_exec();
 
-	/* Set the new mm task size. We have to do that late because it may
-	 * depend on TIF_32BIT which is only updated in flush_thread() on
-	 * some architectures like powerpc
-	 */
-	if (!bprm->layout_staged)
-		me->mm->task_size = TASK_SIZE_OF(me);
 	up_write(&me->signal->exec_update_lock);
 	mutex_unlock(&me->signal->cred_guard_mutex);
 
 	/* The program was mapped before it was current's: report it now. */
-	if (bprm->layout_staged)
-		perf_event_mmap_exec();
+	perf_event_mmap_exec();
 
 	/* The exec locks are dropped: release the old address space now. */
 	if (bprm->old_mm) {
@@ -2284,7 +2271,6 @@ static inline struct user_arg_ptr compat_arg(const compat_uptr_t __user *p)
 }
 #endif
 
-#ifdef CONFIG_MMU
 /* exec_load() with the root, working directory and credentials of @task. */
 static struct linux_binprm *__exec_load(struct task_struct *task, int fd,
 					struct filename *filename,
@@ -2424,7 +2410,6 @@ void exec_discard(struct linux_binprm *bprm)
 {
 	free_bprm(bprm);
 }
-#endif /* CONFIG_MMU */
 
 /* Record that @mm runs a program of the format @new. */
 void set_binfmt_mm(struct mm_struct *mm, struct linux_binfmt *new)

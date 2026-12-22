@@ -62,8 +62,6 @@ struct linux_binprm {
 		comm_from_dentry:1,
 		/* Set once exec_prepare_creds() has computed the new creds. */
 		creds_prepared:1,
-		/* Set once exec_stage_layout() has laid out bprm->mm. */
-		layout_staged:1,
 		/* Set while current's cred_guard_mutex is held for this exec. */
 		cred_guarded:1,
 		/*
