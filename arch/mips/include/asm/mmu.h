@@ -6,6 +6,8 @@
 #include <linux/spinlock.h>
 #include <linux/wait.h>
 
+struct mips_abi;
+
 typedef struct {
 	union {
 		u64 asid[NR_CPUS];
@@ -13,6 +15,9 @@ typedef struct {
 	};
 
 	void *vdso;
+
+	/* the ABI of the program this is the address space of */
+	struct mips_abi *abi;
 
 	/* lock to be held whilst modifying fp_bd_emupage_allocmap */
 	spinlock_t bd_emupage_lock;

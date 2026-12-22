@@ -336,7 +336,7 @@ do {									\
 	clear_thread_flag(TIF_HYBRID_FPREGS);				\
 	set_thread_flag(TIF_32BIT_FPREGS);				\
 									\
-	current->thread.abi = &mips_abi;				\
+	current->mm->context.abi = &mips_abi;				\
 									\
 	mips_set_personality_fp(state);					\
 	mips_set_personality_nan(state);				\
@@ -348,12 +348,20 @@ do {									\
 
 #ifdef CONFIG_64BIT
 
+/* Whether a 32-bit program uses the n32 ABI, rather than o32. */
+#define mips_elf_is_n32(ex)						\
+	(((ex).e_flags & EF_MIPS_ABI2) && !((ex).e_flags & EF_MIPS_ABI))
+
+#define mips_elf_abi(ex)						\
+	((ex).e_ident[EI_CLASS] != ELFCLASS32 ? &mips_abi :		\
+	 IS_ENABLED(CONFIG_MIPS32_N32) && mips_elf_is_n32(ex) ?		\
+	 &mips_abi_n32 :						\
+	 IS_ENABLED(CONFIG_MIPS32_O32) ? &mips_abi_32 : &mips_abi)
+
 #ifdef CONFIG_MIPS32_N32
 #define __SET_PERSONALITY32_N32()					\
 	do {								\
 		set_thread_flag(TIF_32BIT_ADDR);			\
-									\
-		current->thread.abi = &mips_abi_n32;			\
 	} while (0)
 #else
 #define __SET_PERSONALITY32_N32()					\
@@ -368,8 +376,6 @@ do {									\
 		clear_thread_flag(TIF_HYBRID_FPREGS);			\
 		set_thread_flag(TIF_32BIT_FPREGS);			\
 									\
-		current->thread.abi = &mips_abi_32;			\
-									\
 		mips_set_personality_fp(state);				\
 	} while (0)
 #else
@@ -380,8 +386,7 @@ do {									\
 #ifdef CONFIG_MIPS32_COMPAT
 #define __SET_PERSONALITY32(ex, state)					\
 do {									\
-	if ((((ex).e_flags & EF_MIPS_ABI2) != 0) &&			\
-	     ((ex).e_flags & EF_MIPS_ABI) == 0)				\
+	if (mips_elf_is_n32(ex))					\
 		__SET_PERSONALITY32_N32();				\
 	else								\
 		__SET_PERSONALITY32_O32(ex, state);			\
@@ -404,8 +409,7 @@ do {									\
 									\
 	if ((ex).e_ident[EI_CLASS] == ELFCLASS32)			\
 		__SET_PERSONALITY32(ex, state);				\
-	else								\
-		current->thread.abi = &mips_abi;			\
+	current->mm->context.abi = mips_elf_abi(ex);			\
 									\
 	mips_set_personality_nan(state);				\
 									\
@@ -458,6 +462,7 @@ extern const char *__elf_base_platform;
    that it will "exec", and that there is sufficient room for the brk.	*/
 
 #define ELF_ET_DYN_BASE		(TASK_SIZE / 3 * 2)
+#define ELF_ET_DYN_BASE_MM(mm, tsk) (mm_task_size(mm, tsk) / 3 * 2)
 
 /* update AT_VECTOR_SIZE_ARCH if the number of NEW_AUX_ENT entries changes */
 #define ARCH_DLINFO							\

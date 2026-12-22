@@ -70,7 +70,7 @@ struct rt_sigframe {
  */
 static int copy_fp_to_sigcontext(void __user *sc)
 {
-	struct mips_abi *abi = current->thread.abi;
+	struct mips_abi *abi = current->mm->context.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
 	int i;
@@ -89,7 +89,7 @@ static int copy_fp_to_sigcontext(void __user *sc)
 
 static int copy_fp_from_sigcontext(void __user *sc)
 {
-	struct mips_abi *abi = current->thread.abi;
+	struct mips_abi *abi = current->mm->context.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
 	int i;
@@ -125,7 +125,7 @@ static int copy_fp_from_sigcontext(void __user *sc)
  */
 static int save_hw_fp_context(void __user *sc)
 {
-	struct mips_abi *abi = current->thread.abi;
+	struct mips_abi *abi = current->mm->context.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
 
@@ -134,7 +134,7 @@ static int save_hw_fp_context(void __user *sc)
 
 static int restore_hw_fp_context(void __user *sc)
 {
-	struct mips_abi *abi = current->thread.abi;
+	struct mips_abi *abi = current->mm->context.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
 
@@ -324,7 +324,7 @@ static int restore_extcontext(void __user *buf)
  */
 int protected_save_fp_context(void __user *sc)
 {
-	struct mips_abi *abi = current->thread.abi;
+	struct mips_abi *abi = current->mm->context.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
 	uint32_t __user *used_math = sc + abi->off_sc_used_math;
@@ -377,7 +377,7 @@ fp_done:
 
 int protected_restore_fp_context(void __user *sc)
 {
-	struct mips_abi *abi = current->thread.abi;
+	struct mips_abi *abi = current->mm->context.abi;
 	uint64_t __user *fpregs = sc + abi->off_sc_fpregs;
 	uint32_t __user *csr = sc + abi->off_sc_fpc_csr;
 	uint32_t __user *used_math = sc + abi->off_sc_used_math;
@@ -817,7 +817,7 @@ static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
 {
 	sigset_t *oldset = sigmask_to_save();
 	int ret;
-	struct mips_abi *abi = current->thread.abi;
+	struct mips_abi *abi = current->mm->context.abi;
 	void *vdso = current->mm->context.vdso;
 
 	/*
@@ -882,7 +882,7 @@ static void do_signal(struct pt_regs *regs)
 			break;
 
 		case ERESTART_RESTARTBLOCK:
-			regs->regs[2] = current->thread.abi->restart;
+			regs->regs[2] = current->mm->context.abi->restart;
 			regs->regs[7] = regs->regs[26];
 			regs->cp0_epc -= 4;
 			break;

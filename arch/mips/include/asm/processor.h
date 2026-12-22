@@ -68,16 +68,22 @@ extern int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src
 
 #endif
 
-#define VDSO_RANDOMIZE_SIZE	(TASK_IS_32BIT_ADDR ? SZ_1M : SZ_64M)
+#define VDSO_RANDOMIZE_SIZE(mm, tsk) \
+	(IS_ENABLED(CONFIG_32BIT) || mm_is_compat(mm, tsk) ? SZ_1M : SZ_64M)
 
-extern unsigned long mips_stack_top(void);
-#define STACK_TOP		mips_stack_top()
+struct mm_struct;
+struct task_struct;
+extern unsigned long mips_stack_top(struct mm_struct *mm,
+				    struct task_struct *tsk);
+#define STACK_TOP		mips_stack_top(current->mm, current)
+#define STACK_TOP_MM(mm, tsk)	mips_stack_top(mm, tsk)
 
 /*
  * This decides where the kernel will search for a free chunk of vm
  * space during mmap's.
  */
 #define TASK_UNMAPPED_BASE PAGE_ALIGN(TASK_SIZE / 3)
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) PAGE_ALIGN(mm_task_size(mm, tsk) / 3)
 
 
 #define NUM_FPU_REGS	32
@@ -270,7 +276,6 @@ struct thread_struct {
 	struct octeon_cvmseg_state cvmseg __attribute__ ((__aligned__(128)));
 #endif
 #endif
-	struct mips_abi *abi;
 };
 
 #ifdef CONFIG_MIPS_MT_FPAFF

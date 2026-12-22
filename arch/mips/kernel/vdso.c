@@ -59,7 +59,7 @@ subsys_initcall(init_vdso);
 
 static unsigned long vdso_base(struct linux_binprm *bprm, struct mm_struct *mm)
 {
-	unsigned long base = STACK_TOP;
+	unsigned long base = STACK_TOP_MM(mm, bprm->task);
 
 	if (IS_ENABLED(CONFIG_MIPS_FP_SUPPORT)) {
 		/* Skip the delay slot emulation page */
@@ -67,7 +67,7 @@ static unsigned long vdso_base(struct linux_binprm *bprm, struct mm_struct *mm)
 	}
 
 	if (mm_randomize(mm, bprm->task)) {
-		base += get_random_u32_below(VDSO_RANDOMIZE_SIZE);
+		base += get_random_u32_below(VDSO_RANDOMIZE_SIZE(mm, bprm->task));
 		base = PAGE_ALIGN(base);
 	}
 
@@ -77,7 +77,7 @@ static unsigned long vdso_base(struct linux_binprm *bprm, struct mm_struct *mm)
 int arch_setup_additional_pages(struct linux_binprm *bprm,
 				struct mm_struct *mm, int uses_interp)
 {
-	struct mips_vdso_image *image = current->thread.abi->vdso;
+	struct mips_vdso_image *image = mm->context.abi->vdso;
 	unsigned long gic_size, size, base, data_addr, vdso_addr, gic_pfn, gic_base;
 	struct vm_area_struct *vma;
 	int ret;
@@ -89,7 +89,8 @@ int arch_setup_additional_pages(struct linux_binprm *bprm,
 		unsigned long unused;
 
 		/* Map delay slot emulation page */
-		base = __do_mmap(mm, bprm->task, NULL, STACK_TOP, PAGE_SIZE,
+		base = __do_mmap(mm, bprm->task, NULL,
+				 STACK_TOP_MM(mm, bprm->task), PAGE_SIZE,
 				 PROT_READ | PROT_EXEC,
 				 MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED,
 				 EMPTY_VMA_FLAGS, 0, &unused, NULL);

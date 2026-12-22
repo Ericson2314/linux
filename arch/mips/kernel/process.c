@@ -680,9 +680,9 @@ out:
 	return pc;
 }
 
-unsigned long mips_stack_top(void)
+unsigned long mips_stack_top(struct mm_struct *mm, struct task_struct *tsk)
 {
-	unsigned long top = TASK_SIZE & PAGE_MASK;
+	unsigned long top = mm_task_size(mm, tsk) & PAGE_MASK;
 
 	if (IS_ENABLED(CONFIG_MIPS_FP_SUPPORT)) {
 		/* One page for branch delay slot "emulation" */
@@ -690,14 +690,14 @@ unsigned long mips_stack_top(void)
 	}
 
 	/* Space for the VDSO, data page & GIC user page */
-	if (current->thread.abi) {
-		top -= PAGE_ALIGN(current->thread.abi->vdso->size);
+	if (mm->context.abi) {
+		top -= PAGE_ALIGN(mm->context.abi->vdso->size);
 		top -= VDSO_NR_PAGES * PAGE_SIZE;
 		top -= mips_gic_present() ? PAGE_SIZE : 0;
 
 		/* Space to randomize the VDSO base */
-		if (current->flags & PF_RANDOMIZE)
-			top -= VDSO_RANDOMIZE_SIZE;
+		if (mm_randomize(mm, tsk))
+			top -= VDSO_RANDOMIZE_SIZE(mm, tsk);
 	}
 
 	/* Space for cache colour alignment */
