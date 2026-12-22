@@ -22,6 +22,7 @@ TEST_GEN_PROGS += null-argv
 TEST_GEN_PROGS += check-exec
 TEST_GEN_PROGS += load_elf_phdrs
 TEST_GEN_PROGS += exec_load_error
+TEST_GEN_PROGS += exec_perf_mmap
 TEST_GEN_PROGS_EXTENDED += false-dynamic
 
 # binfmt_misc must not be reachable as an exec source or as a stacking layer,

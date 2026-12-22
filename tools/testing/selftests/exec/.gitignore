@@ -17,6 +17,7 @@ null-argv
 !load_address.c
 /load_elf_phdrs
 /exec_load_error
+/exec_perf_mmap
 /recursion-depth
 /set-exec
 xxxxxxxx*
