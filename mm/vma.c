@@ -1429,6 +1429,7 @@ static void vms_clean_up_area(struct vma_munmap_struct *vms,
 
 /*
  * vms_complete_munmap_vmas() - Finish the munmap() operation
+ * @mm: The address space
  * @vms: The vma munmap struct
  * @mas_detach: The maple state of the detached vmas
  *
@@ -1436,13 +1437,11 @@ static void vms_clean_up_area(struct vma_munmap_struct *vms,
  * used for the munmap() and may downgrade the lock - if requested.  Everything
  * needed to be done once the vma maple tree is updated.
  */
-static void vms_complete_munmap_vmas(struct vma_munmap_struct *vms,
-		struct ma_state *mas_detach)
+static void vms_complete_munmap_vmas(struct mm_struct *mm,
+		struct vma_munmap_struct *vms, struct ma_state *mas_detach)
 {
 	struct vm_area_struct *vma;
-	struct mm_struct *mm;
 
-	mm = current->mm;
 	mm->map_count -= vms->vma_count;
 	mm->locked_vm -= vms->locked_vm;
 	if (vms->unlock)
@@ -1721,7 +1720,7 @@ int do_vmi_align_munmap(struct vma_iterator *vmi, struct vm_area_struct *vma,
 	/* Point of no return */
 	if (uf)
 		list_splice_tail(&uf_new_unmaps, uf);
-	vms_complete_munmap_vmas(&vms, &mas_detach);
+	vms_complete_munmap_vmas(mm, &vms, &mas_detach);
 	return 0;
 
 clear_tree_failed:
@@ -2533,6 +2532,7 @@ static bool accountable_mapping(struct mmap_state *map)
 /*
  * vms_abort_munmap_vmas() - Undo as much as possible from an aborted munmap()
  * operation.
+ * @mm: The address space
  * @vms: The vma unmap structure
  * @mas_detach: The maple state with the detached maple tree
  *
@@ -2541,8 +2541,8 @@ static bool accountable_mapping(struct mmap_state *map)
  * have been called), then a NULL is written over the vmas and the vmas are
  * removed (munmap() completed).
  */
-static void vms_abort_munmap_vmas(struct vma_munmap_struct *vms,
-		struct ma_state *mas_detach)
+static void vms_abort_munmap_vmas(struct mm_struct *mm,
+		struct vma_munmap_struct *vms, struct ma_state *mas_detach)
 {
 	struct ma_state *mas = &vms->vmi->mas;
 
@@ -2560,7 +2560,7 @@ static void vms_abort_munmap_vmas(struct vma_munmap_struct *vms,
 	mas_set_range(mas, vms->start, vms->end - 1);
 	mas_store_gfp(mas, NULL, GFP_KERNEL|__GFP_NOFAIL);
 	/* Clean up the insertion of the unfortunate gap */
-	vms_complete_munmap_vmas(vms, mas_detach);
+	vms_complete_munmap_vmas(mm, vms, mas_detach);
 }
 
 static void update_ksm_flags(struct mmap_state *map)
@@ -2833,7 +2833,7 @@ static void __mmap_complete(struct mmap_state *map, struct vm_area_struct *vma)
 	perf_event_mmap(vma);
 
 	/* Unmap any existing mapping in the area. */
-	vms_complete_munmap_vmas(&map->vms, &map->mas_detach);
+	vms_complete_munmap_vmas(mm, &map->vms, &map->mas_detach);
 
 	vm_stat_account(mm, vma->vm_flags, map->pglen);
 	if (vma_test(vma, VMA_LOCKED_BIT)) {
@@ -3149,7 +3149,7 @@ unacct_error:
 		vm_unacct_memory(map.charged);
 abort_munmap:
 	map_put_vm_file(&map);
-	vms_abort_munmap_vmas(&map.vms, &map.mas_detach);
+	vms_abort_munmap_vmas(mm, &map.vms, &map.mas_detach);
 	return error;
 }
 
@@ -3190,7 +3190,7 @@ unsigned long mmap_region(struct mm_struct *mm, struct task_struct *tsk,
 	mmap_assert_write_locked(mm);
 
 	/* Check to see if MDWE is applicable. */
-	if (map_deny_write_exec(&vma_flags, &vma_flags))
+	if (map_deny_write_exec(mm, &vma_flags, &vma_flags))
 		return -EACCES;
 
 	/* Allow architectures to sanity-check the vm_flags. */

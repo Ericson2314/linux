@@ -855,16 +855,18 @@ int relocate_vma_down(struct vm_area_struct *vma, unsigned long shift);
  * This is only applicable if the user has set the Memory-Deny-Write-Execute
  * (MDWE) protection mask for the current process.
  *
- * @old specifies the VMA flags the VMA originally possessed, and @new the ones
+ * @mm is the address space of the VMA. @old specifies the VMA flags the VMA
+ * originally possessed, and @new the ones
  * we propose to set.
  *
  * Return: false if proposed change is OK, true if not ok and should be denied.
  */
-static inline bool map_deny_write_exec(const vma_flags_t *old,
+static inline bool map_deny_write_exec(const struct mm_struct *mm,
+				       const vma_flags_t *old,
 				       const vma_flags_t *new)
 {
 	/* If MDWE is disabled, we have nothing to deny. */
-	if (!mm_flags_test(MMF_HAS_MDWE, current->mm))
+	if (!mm_flags_test(MMF_HAS_MDWE, mm))
 		return false;
 
 	/* If the new VMA is not executable, we have nothing to deny. */
