@@ -302,11 +302,17 @@ extern u32 elf_hwcap2;
 
 struct task_struct;
 
+/*
+ * The ARCH_DLINFO variants are expanded in create_elf_tables(), where mm is
+ * the address space the program is being loaded into.
+ */
 #define	ARCH_DLINFO_IA32						\
 do {									\
-	if (VDSO_CURRENT_BASE) {					\
-		NEW_AUX_ENT(AT_SYSINFO,	VDSO_ENTRY);			\
-		NEW_AUX_ENT(AT_SYSINFO_EHDR, VDSO_CURRENT_BASE);	\
+	unsigned long __vdso = (unsigned long)mm->context.vdso;		\
+	if (__vdso) {							\
+		NEW_AUX_ENT(AT_SYSINFO,					\
+			    __vdso + vdso32_image.sym___kernel_vsyscall); \
+		NEW_AUX_ENT(AT_SYSINFO_EHDR, __vdso);			\
 	}								\
 	NEW_AUX_ENT(AT_MINSIGSTKSZ, get_sigframe_size());		\
 } while (0)
@@ -368,7 +374,7 @@ extern unsigned long get_sigframe_size(void);
 do {									\
 	if (vdso64_enabled)						\
 		NEW_AUX_ENT(AT_SYSINFO_EHDR,				\
-			    (unsigned long __force)current->mm->context.vdso); \
+			    (unsigned long __force)mm->context.vdso);	\
 	NEW_AUX_ENT(AT_MINSIGSTKSZ, get_sigframe_size());		\
 } while (0)
 
@@ -377,7 +383,7 @@ do {									\
 do {									\
 	if (vdso64_enabled)						\
 		NEW_AUX_ENT(AT_SYSINFO_EHDR,				\
-			    (unsigned long __force)current->mm->context.vdso); \
+			    (unsigned long __force)mm->context.vdso);	\
 	NEW_AUX_ENT(AT_MINSIGSTKSZ, get_sigframe_size());		\
 } while (0)
 
@@ -390,14 +396,10 @@ else if (IS_ENABLED(CONFIG_IA32_EMULATION))				\
 	ARCH_DLINFO_IA32
 
 #define COMPAT_ELF_ET_DYN_BASE	(TASK_UNMAPPED_BASE + 0x1000000)
+#define COMPAT_ELF_ET_DYN_BASE_MM(mm, tsk)				\
+	(__TASK_UNMAPPED_BASE(STACK_TOP_MM(mm, tsk)) + 0x1000000)
 
 #endif /* !CONFIG_X86_32 */
-
-#define VDSO_CURRENT_BASE	((unsigned long)current->mm->context.vdso)
-
-#define VDSO_ENTRY							\
-	((unsigned long)current->mm->context.vdso +			\
-	 vdso32_image.sym___kernel_vsyscall)
 
 struct linux_binprm;
 
