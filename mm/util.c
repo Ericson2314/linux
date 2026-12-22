@@ -451,7 +451,7 @@ static int mmap_is_legacy(struct mm_struct *mm, struct task_struct *tsk,
  * the face of randomisation.
  */
 #define MIN_GAP		(SZ_128M)
-#define MAX_GAP		(STACK_TOP / 6 * 5)
+#define MAX_GAP		(STACK_TOP_MM(mm, tsk) / 6 * 5)
 
 static unsigned long mmap_base(struct mm_struct *mm, struct task_struct *tsk,
 			       const unsigned long rnd,
@@ -482,7 +482,7 @@ static unsigned long mmap_base(struct mm_struct *mm, struct task_struct *tsk,
 	else if (gap > MAX_GAP)
 		gap = MAX_GAP;
 
-	return PAGE_ALIGN(STACK_TOP - gap - rnd);
+	return PAGE_ALIGN(STACK_TOP_MM(mm, tsk) - gap - rnd);
 #endif
 }
 
@@ -495,7 +495,7 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 		random_factor = arch_mmap_rnd(mm, tsk);
 
 	if (mmap_is_legacy(mm, tsk, rlim_stack)) {
-		mm->mmap_base = TASK_UNMAPPED_BASE + random_factor;
+		mm->mmap_base = TASK_UNMAPPED_BASE_MM(mm, tsk) + random_factor;
 		mm_flags_clear(MMF_TOPDOWN, mm);
 	} else {
 		mm->mmap_base = mmap_base(mm, tsk, random_factor, rlim_stack);

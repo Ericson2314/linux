@@ -66,40 +66,53 @@
 #else
 #define TASK_SIZE_32		(UL(0x100000000) - PAGE_SIZE)
 #endif /* CONFIG_ARM64_64K_PAGES */
-#define TASK_SIZE		(test_thread_flag(TIF_32BIT) ? \
-				TASK_SIZE_32 : TASK_SIZE_64)
-#define TASK_SIZE_OF(tsk)	(test_tsk_thread_flag(tsk, TIF_32BIT) ? \
-				TASK_SIZE_32 : TASK_SIZE_64)
-#define DEFAULT_MAP_WINDOW	(test_thread_flag(TIF_32BIT) ? \
-				TASK_SIZE_32 : DEFAULT_MAP_WINDOW_64)
+#define TASK_SIZE_ABI(compat)	((compat) ? TASK_SIZE_32 : TASK_SIZE_64)
+#define TASK_SIZE		TASK_SIZE_ABI(test_thread_flag(TIF_32BIT))
+#define TASK_SIZE_OF(tsk)	\
+	TASK_SIZE_ABI(test_tsk_thread_flag(tsk, TIF_32BIT))
+#define DEFAULT_MAP_WINDOW_ABI(compat) \
+	((compat) ? TASK_SIZE_32 : DEFAULT_MAP_WINDOW_64)
+#define DEFAULT_MAP_WINDOW	\
+	DEFAULT_MAP_WINDOW_ABI(test_thread_flag(TIF_32BIT))
 #else
 #define TASK_SIZE		TASK_SIZE_64
+#define DEFAULT_MAP_WINDOW_ABI(compat) DEFAULT_MAP_WINDOW_64
 #define DEFAULT_MAP_WINDOW	DEFAULT_MAP_WINDOW_64
 #endif /* CONFIG_COMPAT */
+#define DEFAULT_MAP_WINDOW_MM(mm, tsk) \
+	DEFAULT_MAP_WINDOW_ABI(mm_is_compat(mm, tsk))
 
 #ifdef CONFIG_ARM64_FORCE_52BIT
 #define STACK_TOP_MAX		TASK_SIZE_64
 #define TASK_UNMAPPED_BASE	(PAGE_ALIGN(TASK_SIZE / 4))
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) \
+	(PAGE_ALIGN(mm_task_size(mm, tsk) / 4))
 #else
 #define STACK_TOP_MAX		DEFAULT_MAP_WINDOW_64
 #define TASK_UNMAPPED_BASE	(PAGE_ALIGN(DEFAULT_MAP_WINDOW / 4))
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) \
+	(PAGE_ALIGN(DEFAULT_MAP_WINDOW_MM(mm, tsk) / 4))
 #endif /* CONFIG_ARM64_FORCE_52BIT */
 
 #ifdef CONFIG_COMPAT
 #define AARCH32_VECTORS_BASE	0xffff0000
-#define STACK_TOP		(test_thread_flag(TIF_32BIT) ? \
-				AARCH32_VECTORS_BASE : STACK_TOP_MAX)
+#define STACK_TOP_ABI(compat)	\
+	((compat) ? AARCH32_VECTORS_BASE : STACK_TOP_MAX)
+#define STACK_TOP		STACK_TOP_ABI(test_thread_flag(TIF_32BIT))
+#define STACK_TOP_MM(mm, tsk)	STACK_TOP_ABI(mm_is_compat(mm, tsk))
 #else
 #define STACK_TOP		STACK_TOP_MAX
 #endif /* CONFIG_COMPAT */
 
 #ifndef CONFIG_ARM64_FORCE_52BIT
-#define arch_get_mmap_end(addr, len, flags) \
-		(((addr) > DEFAULT_MAP_WINDOW) ? TASK_SIZE : DEFAULT_MAP_WINDOW)
+#define arch_get_mmap_end(mm, tsk, addr, len, flags) \
+	(((addr) > DEFAULT_MAP_WINDOW_MM(mm, tsk)) ? \
+	 mm_task_size(mm, tsk) : DEFAULT_MAP_WINDOW_MM(mm, tsk))
 
-#define arch_get_mmap_base(addr, base) ((addr > DEFAULT_MAP_WINDOW) ? \
-					base + TASK_SIZE - DEFAULT_MAP_WINDOW :\
-					base)
+#define arch_get_mmap_base(mm, tsk, addr, base) \
+	(((addr) > DEFAULT_MAP_WINDOW_MM(mm, tsk)) ? \
+	 (base) + mm_task_size(mm, tsk) - DEFAULT_MAP_WINDOW_MM(mm, tsk) : \
+	 (base))
 #endif /* CONFIG_ARM64_FORCE_52BIT */
 
 extern phys_addr_t arm64_dma_phys_limit;

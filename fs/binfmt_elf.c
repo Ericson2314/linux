@@ -99,10 +99,7 @@ static inline bool elf_is_compat(const struct elfhdr *ex)
 #define STAGE_PERSONALITY(mm, ex, personality) ELF_PERSONALITY(ex, personality)
 #endif
 
-/* For architectures whose STACK_TOP and ELF_ET_DYN_BASE only follow current. */
-#ifndef STACK_TOP_MM
-#define STACK_TOP_MM(mm, tsk) STACK_TOP
-#endif
+/* For architectures whose ELF_ET_DYN_BASE only follows current. */
 #ifndef ELF_ET_DYN_BASE_MM
 #define ELF_ET_DYN_BASE_MM(mm, tsk) ELF_ET_DYN_BASE
 #endif

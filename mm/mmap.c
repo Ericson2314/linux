@@ -730,7 +730,8 @@ generic_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
 {
 	struct vm_area_struct *vma, *prev;
 	struct vm_unmapped_area_info info = {};
-	const unsigned long mmap_end = arch_get_mmap_end(addr, len, flags);
+	const unsigned long mmap_end = arch_get_mmap_end(mm, tsk, addr, len,
+							 flags);
 
 	if (len > mmap_end - mmap_min_addr)
 		return -ENOMEM;
@@ -780,7 +781,8 @@ generic_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 {
 	struct vm_area_struct *vma, *prev;
 	struct vm_unmapped_area_info info = {};
-	const unsigned long mmap_end = arch_get_mmap_end(addr, len, flags);
+	const unsigned long mmap_end = arch_get_mmap_end(mm, tsk, addr, len,
+							 flags);
 
 	/* requested length too big for entire address space */
 	if (len > mmap_end - mmap_min_addr)
@@ -802,7 +804,7 @@ generic_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 	info.flags = VM_UNMAPPED_AREA_TOPDOWN;
 	info.length = len;
 	info.low_limit = PAGE_SIZE;
-	info.high_limit = arch_get_mmap_base(addr, mm->mmap_base);
+	info.high_limit = arch_get_mmap_base(mm, tsk, addr, mm->mmap_base);
 	info.start_gap = stack_guard_placement(vma_flags);
 	if (filp && is_file_hugepages(filp))
 		info.align_mask = huge_page_mask_align(filp);
@@ -817,7 +819,7 @@ generic_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 	if (offset_in_page(addr)) {
 		VM_BUG_ON(addr != -ENOMEM);
 		info.flags = 0;
-		info.low_limit = TASK_UNMAPPED_BASE;
+		info.low_limit = TASK_UNMAPPED_BASE_MM(mm, tsk);
 		info.high_limit = mmap_end;
 		addr = vm_unmapped_area(mm, &info);
 	}

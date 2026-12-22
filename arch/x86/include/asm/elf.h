@@ -371,10 +371,7 @@ extern unsigned long get_sigframe_size(void);
 #define STACK_RND_MASK __STACK_RND_MASK(mmap_is_ia32())
 #define STACK_RND_MASK_MM(mm, tsk) __STACK_RND_MASK(mm_mmap_is_ia32(mm, tsk))
 
-/* STACK_TOP and ELF_ET_DYN_BASE for the program being loaded into mm. */
-#define STACK_TOP_MM(mm, tsk)						\
-	(mm_mmap_is_ia32(mm, tsk) ?					\
-	 __task_size_32bit(mm_personality(mm, tsk)) : DEFAULT_MAP_WINDOW)
+/* ELF_ET_DYN_BASE for the program being loaded into mm. */
 #define ELF_ET_DYN_BASE_MM(mm, tsk)					\
 	(mm_mmap_is_ia32(mm, tsk) ? 0x000400000UL :			\
 				    (DEFAULT_MAP_WINDOW / 3 * 2))

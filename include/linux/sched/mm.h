@@ -171,12 +171,25 @@ static inline void mm_update_next_owner(struct mm_struct *mm)
 #endif /* CONFIG_MEMCG */
 
 #ifdef CONFIG_MMU
+/*
+ * Where things go in an mm, which is that of tsk or that of a program being
+ * loaded for it: see mm_personality(). The defaults are for architectures on
+ * which it is the same for all programs.
+ */
 #ifndef arch_get_mmap_end
-#define arch_get_mmap_end(addr, len, flags)	(TASK_SIZE)
+#define arch_get_mmap_end(mm, tsk, addr, len, flags)	mm_task_size(mm, tsk)
 #endif
 
 #ifndef arch_get_mmap_base
-#define arch_get_mmap_base(addr, base) (base)
+#define arch_get_mmap_base(mm, tsk, addr, base) (base)
+#endif
+
+#ifndef STACK_TOP_MM
+#define STACK_TOP_MM(mm, tsk) STACK_TOP
+#endif
+
+#ifndef TASK_UNMAPPED_BASE_MM
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) TASK_UNMAPPED_BASE
 #endif
 
 extern void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,

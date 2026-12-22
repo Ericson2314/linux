@@ -50,12 +50,15 @@ extern bool compat_elf_check_arch(Elf32_Ehdr *hdr);
  * the loader.  We need to make sure that it is out of the way of the program
  * that it will "exec", and that there is sufficient room for the brk.
  */
-#define ELF_ET_DYN_BASE		((DEFAULT_MAP_WINDOW / 3) * 2)
+/* Not for 32-bit programs on a 64-bit kernel: see COMPAT_ELF_ET_DYN_BASE. */
+#define ELF_ET_DYN_BASE		((DEFAULT_MAP_WINDOW_ABI(false) / 3) * 2)
 
 #ifdef CONFIG_64BIT
-#define STACK_RND_MASK		(is_compat_task() ? \
+#define STACK_RND_MASK_ABI(compat) ((compat) ? \
 				 0x7ff >> (PAGE_SHIFT - 12) : \
 				 0x3ffff >> (PAGE_SHIFT - 12))
+#define STACK_RND_MASK		STACK_RND_MASK_ABI(is_compat_task())
+#define STACK_RND_MASK_MM(mm, tsk) STACK_RND_MASK_ABI(mm_is_compat(mm, tsk))
 #endif
 
 /*

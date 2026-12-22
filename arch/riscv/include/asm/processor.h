@@ -19,20 +19,29 @@
 #include <asm/usercfi.h>
 #include <asm/errata_list.h>
 
-#define arch_get_mmap_end(addr, len, flags)			\
+#define arch_get_mmap_end(mm, tsk, addr, len, flags)		\
 ({								\
 	STACK_TOP_MAX;						\
 })
 
-#define arch_get_mmap_base(addr, base)				\
+#define arch_get_mmap_base(mm, tsk, addr, base)			\
 ({								\
 	base;							\
 })
 
+#ifdef CONFIG_COMPAT
+#define TASK_SIZE_OF(tsk) \
+	TASK_SIZE_ABI(is_compat_thread(task_thread_info(tsk)))
+#endif
+
 #ifdef CONFIG_64BIT
-#define DEFAULT_MAP_WINDOW	(UL(1) << (MMAP_VA_BITS - 1))
+#define DEFAULT_MAP_WINDOW_ABI(compat) \
+	(UL(1) << (MMAP_VA_BITS_ABI(compat) - 1))
+#define DEFAULT_MAP_WINDOW	DEFAULT_MAP_WINDOW_ABI(is_compat_task())
+#define STACK_TOP_MM(mm, tsk)	DEFAULT_MAP_WINDOW_ABI(mm_is_compat(mm, tsk))
 #define STACK_TOP_MAX		TASK_SIZE_64
 #else
+#define DEFAULT_MAP_WINDOW_ABI(compat) TASK_SIZE
 #define DEFAULT_MAP_WINDOW	TASK_SIZE
 #define STACK_TOP_MAX		TASK_SIZE
 #endif
@@ -41,7 +50,7 @@
 #define STACK_TOP		DEFAULT_MAP_WINDOW
 
 #ifdef CONFIG_MMU
-#define user_max_virt_addr() arch_get_mmap_end(ULONG_MAX, 0, 0)
+#define user_max_virt_addr() STACK_TOP_MAX
 #else
 #define user_max_virt_addr() 0
 #endif /* CONFIG_MMU */
@@ -52,6 +61,8 @@
  */
 #ifdef CONFIG_64BIT
 #define TASK_UNMAPPED_BASE	PAGE_ALIGN((UL(1) << MMAP_MIN_VA_BITS) / 3)
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) \
+	PAGE_ALIGN((UL(1) << MMAP_MIN_VA_BITS_ABI(mm_is_compat(mm, tsk))) / 3)
 #else
 #define TASK_UNMAPPED_BASE	PAGE_ALIGN(TASK_SIZE / 3)
 #endif

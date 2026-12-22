@@ -67,6 +67,10 @@
 					IA32_PAGE_OFFSET : TASK_SIZE_MAX)
 
 #define STACK_TOP		TASK_SIZE_LOW
+/* STACK_TOP for the program that mm is for: see mm_personality(). */
+#define STACK_TOP_MM(mm, tsk)						\
+	(mm_mmap_is_ia32(mm, tsk) ?					\
+	 __task_size_32bit(mm_personality(mm, tsk)) : DEFAULT_MAP_WINDOW)
 #define STACK_TOP_MAX		TASK_SIZE_MAX
 
 /*

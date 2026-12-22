@@ -182,9 +182,13 @@ extern int arch_setup_additional_pages(struct linux_binprm *bprm,
 
 /* 1GB of VA */
 #ifdef CONFIG_COMPAT
-#define STACK_RND_MASK			(test_thread_flag(TIF_32BIT) ? \
+#define STACK_RND_MASK_ABI(compat)	((compat) ? \
 						0x7ff >> (PAGE_SHIFT - 12) : \
 						0x3ffff >> (PAGE_SHIFT - 12))
+#define STACK_RND_MASK			\
+	STACK_RND_MASK_ABI(test_thread_flag(TIF_32BIT))
+#define STACK_RND_MASK_MM(mm, tsk)	\
+	STACK_RND_MASK_ABI(mm_is_compat(mm, tsk))
 #else
 #define STACK_RND_MASK			(0x3ffff >> (PAGE_SHIFT - 12))
 #endif
