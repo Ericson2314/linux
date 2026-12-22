@@ -192,6 +192,12 @@ Worktree `3` is the detached incremental build tree with the VM `.config`.
 
 ## Phase 1: no mount namespace (`null-mount-namespace`, worktree `1`)
 
+Sent as an RFC, v1, on 2026-12-22:
+<https://patch.msgid.link/20261222-null-mount-namespace-v1-0-72d42cfeb1f9@Obsidian.Systems>
+(tag `sent/20261222-null-mount-namespace-df2b921b4a1e-v1`).
+The branch is managed with `b4 prep`: its first commit is the cover letter,
+now a draft for v2, so its hashes differ from those of the tag.
+
 Status: complete and tested in the VM (null_mntns 13/13, failfs 17/17); not sent.
 
 1. `fs/namespace: tolerate tasks with a NULL mount namespace`.
