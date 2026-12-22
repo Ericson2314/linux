@@ -99,31 +99,37 @@ Where it stands (2026-12-22):
   root and credentials; the child only commits (`exec_commit()`). A bad
   path, script or image is an error of `PIDFD_CONFIG_RUN`, and the embryo
   can be changed and started again. `dirfd` is the caller's.
-- Until the conversion below is done, only x86-64 has embryos.
+- Embryos work on every architecture, with and without an MMU.
 - Tests: the VM groups, and again on a KASAN + lockdep + kmemleak kernel.
 - `LOAD` and `START` are separate calls; loading again replaces the program.
 - Next: one exec order everywhere (below), `SET_ARGS`, `SET_ID_MAP`,
   `SET_CGROUP`, then the man page.
 
-One exec order everywhere (decided 2026-12-22): no opt-in and no second
-path left for later. Convert every architecture and binary format in
-preparatory refactors, then switch once, and delete the old order,
-`ARCH_HAS_STAGED_EXEC` and the "only follows current" fallbacks.
+One exec order everywhere (decided 2026-12-22, no opt-in and no second path
+left for later):
 
-- One ABI, constant `TASK_SIZE` (alpha, arc, arm, csky, hexagon, m68k,
-  microblaze, nios2, openrisc, sh, um, xtensa, ...): the personality is
-  computed instead of set, and the vdso setup takes the mm.
-- Two ABIs, told apart by thread flags (arm64, loongarch, mips, parisc,
-  powerpc, riscv, s390, sparc): also record the ABI on the mm, and use it
-  for the address-space size, layout, randomization, vdso and auxv.
-- Formats: ELF (and compat), ELF FDPIC and flat; the last two mostly
-  without an MMU, whose mapping functions still use current->mm.
-- Order: resolve and load, then the arguments, then commit. The security
+- Done: every architecture and format (ELF, compat ELF, ELF FDPIC, flat)
+  loads before the point of no return. The old order,
+  `ARCH_HAS_STAGED_EXEC` and the per-architecture fallbacks are gone.
+- Next: resolve and load, then the arguments, then commit. The security
   checks of every file in the chain run when the arguments are set, each
   with the arguments it sees today, so argv and envp are one call,
   `SET_ARGS`, any time after `LOAD`. `binfmt_script` and `binfmt_misc`
   record how they change the arguments (`bprm_run_by()`).
-- Test by booting each architecture QEMU has; compile the rest.
+
+Testing beyond x86: a small init built with nolibc runs exec and embryos
+(static, with an interpreter, scripts, unloadable programs, 32-bit
+programs) in QEMU.
+
+- Pass: arm, arm64 (with 32-bit programs), riscv, riscv without an MMU
+  (FDPIC and flat), m68k (and flat).
+- To boot: powerpc (radix and hash), s390, loongarch, mips (32 and 64).
+- Only compiled: sparc64, UML. No compiler here: parisc. Not compiled yet:
+  alpha, arc, csky, hexagon, microblaze, nios2, openrisc, sh, xtensa.
+
+An embryo left without a mount namespace, or with its root still on
+failfs, is subject to the LSM hooks of `setns(FD_NULL_NS)` when it is
+started.
 
 Design direction:
 
