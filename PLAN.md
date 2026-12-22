@@ -307,7 +307,7 @@ Mapping from FreeBSD, to check against Li Chen's actual API:
 
 ## Phase 3: detached mount trees without root
 
-Written, being tested.
+Written and tested on x86, in `spawn-exec-split` and Nix's `linux-embryo`.
 Goal: making and changing a mount tree that is attached nowhere should not
 take root. `open_tree(OPEN_TREE_CLONE)`, `fsmount()` and `move_mount()` all
 ask for `CAP_SYS_ADMIN` over the mount namespace the caller is in, whatever
