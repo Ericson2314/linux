@@ -397,7 +397,7 @@ static int pidns_install(struct nsset *nsset, struct ns_common *ns)
 	struct pid_namespace *new = to_pid_ns(ns);
 
 	if (!ns_capable(new->user_ns, CAP_SYS_ADMIN) ||
-	    !ns_capable(nsset->cred->user_ns, CAP_SYS_ADMIN))
+	    !nsset_may_join(nsset))
 		return -EPERM;
 
 	/*

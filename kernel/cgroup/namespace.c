@@ -97,7 +97,7 @@ static int cgroupns_install(struct nsset *nsset, struct ns_common *ns)
 	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct cgroup_namespace *cgroup_ns = to_cg_ns(ns);
 
-	if (!ns_capable(nsset->cred->user_ns, CAP_SYS_ADMIN) ||
+	if (!nsset_may_join(nsset) ||
 	    !ns_capable(cgroup_ns->user_ns, CAP_SYS_ADMIN))
 		return -EPERM;
 

@@ -225,7 +225,7 @@ static int ipcns_install(struct nsset *nsset, struct ns_common *new)
 	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct ipc_namespace *ns = to_ipc_ns(new);
 	if (!ns_capable(ns->user_ns, CAP_SYS_ADMIN) ||
-	    !ns_capable(nsset->cred->user_ns, CAP_SYS_ADMIN))
+	    !nsset_may_join(nsset))
 		return -EPERM;
 
 	put_ipc_ns(nsproxy->ipc_ns);

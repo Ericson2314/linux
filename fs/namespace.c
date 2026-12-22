@@ -7088,8 +7088,15 @@ static int mntns_install(struct nsset *nsset, struct ns_common *ns)
 	int err;
 
 	if (!ns_capable(mnt_ns->user_ns, CAP_SYS_ADMIN) ||
-	    !ns_capable(user_ns, CAP_SYS_CHROOT) ||
-	    !ns_capable(user_ns, CAP_SYS_ADMIN))
+	    !nsset_may_join(nsset))
+		return -EPERM;
+
+	/*
+	 * This changes the root, too. That is what no_new_privs allows as well,
+	 * but it must not be a way out of a chroot.
+	 */
+	if (!ns_capable(user_ns, CAP_SYS_CHROOT) &&
+	    (nsset->embryo || !task_no_new_privs(current) || current_chrooted()))
 		return -EPERM;
 
 	if (is_anon_ns(mnt_ns))

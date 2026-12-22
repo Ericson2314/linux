@@ -63,6 +63,7 @@ struct nsset {
 };
 
 int nsset_install(struct nsset *nsset, struct ns_common *ns);
+bool nsset_may_join(const struct nsset *nsset);
 
 static inline struct cred *nsset_cred(struct nsset *set)
 {

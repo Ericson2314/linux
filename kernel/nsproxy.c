@@ -409,6 +409,18 @@ out:
 	return -ENOMEM;
 }
 
+/*
+ * Whoever owns a namespace can prepare it to mislead setuid programs, for
+ * example with another /etc/passwd. So privileges over the namespace to join
+ * don't suffice. It also takes privileges over the user namespace that these
+ * programs would run in, or no_new_privs, so that they don't get any.
+ */
+bool nsset_may_join(const struct nsset *nsset)
+{
+	return ns_capable(nsset->cred->user_ns, CAP_SYS_ADMIN) ||
+	       (!nsset->embryo && task_no_new_privs(current));
+}
+
 int nsset_install(struct nsset *nsset, struct ns_common *ns)
 {
 	int ret;
