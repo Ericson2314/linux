@@ -736,6 +736,11 @@ static inline void amd_check_microcode(void)		{ }
 #endif
 
 extern unsigned long arch_align_stack(unsigned long sp);
+struct mm_struct;
+extern unsigned long arch_align_stack_mm(struct mm_struct *mm,
+					 struct task_struct *tsk,
+					 unsigned long sp);
+#define arch_align_stack_mm arch_align_stack_mm
 void free_init_pages(const char *what, unsigned long begin, unsigned long end);
 extern void free_kernel_image_pages(const char *what, void *begin, void *end);
 

@@ -1017,11 +1017,18 @@ static int __init idle_setup(char *str)
 }
 early_param("idle", idle_setup);
 
-unsigned long arch_align_stack(unsigned long sp)
+/* Align the initial stack pointer @sp of the program exec loads into @mm. */
+unsigned long arch_align_stack_mm(struct mm_struct *mm, struct task_struct *tsk,
+				  unsigned long sp)
 {
-	if (!(current->personality & ADDR_NO_RANDOMIZE) && randomize_va_space)
+	if (!(mm_personality(mm, tsk) & ADDR_NO_RANDOMIZE) && randomize_va_space)
 		sp -= get_random_u32_below(8192);
 	return sp & ~0xf;
+}
+
+unsigned long arch_align_stack(unsigned long sp)
+{
+	return arch_align_stack_mm(current->mm, current, sp);
 }
 
 unsigned long arch_randomize_brk(struct mm_struct *mm)
