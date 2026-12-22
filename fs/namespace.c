@@ -3326,10 +3326,11 @@ static int do_loopback(const struct path *path, const char *old_name,
 	return err;
 }
 
-static struct mnt_namespace *get_detached_copy(const struct path *path, unsigned int flags)
+static struct mnt_namespace *get_detached_copy(const struct path *path,
+					       unsigned int flags,
+					       struct user_namespace *user_ns)
 {
-	struct mnt_namespace *ns, *mnt_ns = current->nsproxy->mnt_ns, *src_mnt_ns;
-	struct user_namespace *user_ns = mnt_ns->user_ns;
+	struct mnt_namespace *ns, *src_mnt_ns;
 	struct mount *mnt, *p;
 
 	ns = alloc_mnt_ns(user_ns, MNT_NS_ANON);
@@ -3366,9 +3367,10 @@ static struct mnt_namespace *get_detached_copy(const struct path *path, unsigned
 	return ns;
 }
 
-static struct file *open_detached_copy(struct path *path, unsigned int flags)
+static struct file *open_detached_copy(struct path *path, unsigned int flags,
+				       struct user_namespace *user_ns)
 {
-	struct mnt_namespace *ns = get_detached_copy(path, flags);
+	struct mnt_namespace *ns = get_detached_copy(path, flags, user_ns);
 	struct file *file;
 
 	if (IS_ERR(ns))
@@ -3390,10 +3392,10 @@ enum mount_copy_flags_t {
 };
 
 static struct mnt_namespace *create_new_namespace(struct path *path,
-						  enum mount_copy_flags_t flags)
+						  enum mount_copy_flags_t flags,
+						  struct user_namespace *user_ns)
 {
 	struct mnt_namespace *ns = current->nsproxy->mnt_ns;
-	struct user_namespace *user_ns = current_user_ns();
 	struct mnt_namespace *new_ns;
 	struct mount *new_ns_root, *old_ns_root;
 	struct path to_path;
@@ -3484,11 +3486,12 @@ static struct mnt_namespace *create_new_namespace(struct path *path,
 }
 
 static struct file *open_new_namespace(struct path *path,
-				       enum mount_copy_flags_t flags)
+				       enum mount_copy_flags_t flags,
+				       struct user_namespace *user_ns)
 {
 	struct mnt_namespace *new_ns;
 
-	new_ns = create_new_namespace(path, flags);
+	new_ns = create_new_namespace(path, flags, user_ns);
 	if (IS_ERR(new_ns))
 		return ERR_CAST(new_ns);
 	return open_namespace_file(to_ns_common(new_ns));
@@ -3498,6 +3501,7 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 {
 	int ret;
 	struct path path __free(path_put) = {};
+	struct user_namespace *user_ns = NULL;
 	int lookup_flags = LOOKUP_AUTOMOUNT | LOOKUP_FOLLOW;
 
 	BUILD_BUG_ON(OPEN_TREE_CLOEXEC != O_CLOEXEC);
@@ -3535,13 +3539,16 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 	 * just care about being privileged over our current user namespace.
 	 * The new mount namespace will be owned by it.
 	 */
-	if ((flags & OPEN_TREE_NAMESPACE) &&
-	    (!current->nsproxy->mnt_ns ||
-	     !ns_capable(current_user_ns(), CAP_SYS_ADMIN)))
-		return ERR_PTR(-EPERM);
+	if (flags & (OPEN_TREE_NAMESPACE | OPEN_TREE_CLONE)) {
+		struct mnt_namespace *mnt_ns = current->nsproxy->mnt_ns;
 
-	if ((flags & OPEN_TREE_CLONE) && !may_mount())
-		return ERR_PTR(-EPERM);
+		if (!mnt_ns)
+			return ERR_PTR(-EPERM);
+		user_ns = (flags & OPEN_TREE_NAMESPACE) ? current_user_ns() :
+							  mnt_ns->user_ns;
+		if (!ns_capable(user_ns, CAP_SYS_ADMIN))
+			return ERR_PTR(-EPERM);
+	}
 
 	CLASS(filename_uflags, name)(filename, flags);
 	ret = filename_lookup(dfd, name, lookup_flags, &path, NULL);
@@ -3549,10 +3556,11 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 		return ERR_PTR(ret);
 
 	if (flags & OPEN_TREE_NAMESPACE)
-		return open_new_namespace(&path, (flags & AT_RECURSIVE) ? MOUNT_COPY_RECURSIVE : 0);
+		return open_new_namespace(&path, (flags & AT_RECURSIVE) ? MOUNT_COPY_RECURSIVE : 0,
+					  user_ns);
 
 	if (flags & OPEN_TREE_CLONE)
-		return open_detached_copy(&path, flags);
+		return open_detached_copy(&path, flags, user_ns);
 
 	return dentry_open(&path, O_PATH, current_cred());
 }
@@ -4090,7 +4098,9 @@ static int do_add_mount(struct mount *newmnt, const struct pinned_mountpoint *mp
 	return graft_tree(newmnt, mp);
 }
 
-static bool mount_too_revealing(const struct super_block *sb, int *new_mnt_flags);
+static bool mount_too_revealing(const struct super_block *sb,
+				struct user_namespace *user_ns,
+				int *new_mnt_flags);
 
 /*
  * Create a new mount using a superblock configuration and request it
@@ -4111,7 +4121,8 @@ static int do_new_mount_fc(struct fs_context *fc, const struct path *mountpoint,
 	if (unlikely(error))
 		return error;
 
-	if (unlikely(mount_too_revealing(sb, &mnt_flags))) {
+	if (unlikely(mount_too_revealing(sb, current->nsproxy->mnt_ns->user_ns,
+					 &mnt_flags))) {
 		errorfcp(fc, "VFS", "Mount too revealing");
 		return -EPERM;
 	}
@@ -4830,6 +4841,7 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 		unsigned int, attr_flags)
 {
 	struct path new_path __free(path_put) = {};
+	struct user_namespace *user_ns;
 	struct mnt_namespace *ns;
 	struct fs_context *fc;
 	struct vfsmount *new_mnt;
@@ -4848,11 +4860,10 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	if (!current->nsproxy->mnt_ns)
 		return -EPERM;
 
-	if ((flags & FSMOUNT_NAMESPACE) &&
-	    !ns_capable(current_user_ns(), CAP_SYS_ADMIN))
-		return -EPERM;
-
-	if (!(flags & FSMOUNT_NAMESPACE) && !may_mount())
+	/* Who will own the new mount tree. */
+	user_ns = (flags & FSMOUNT_NAMESPACE) ? current_user_ns() :
+						current->nsproxy->mnt_ns->user_ns;
+	if (!ns_capable(user_ns, CAP_SYS_ADMIN))
 		return -EPERM;
 
 	if (attr_flags & ~FSMOUNT_VALID_FLAGS)
@@ -4893,7 +4904,8 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 		return ret;
 
 	ret = -EPERM;
-	if (mount_too_revealing(fc->root->d_sb, &mnt_flags)) {
+	if (mount_too_revealing(fc->root->d_sb,
+				current->nsproxy->mnt_ns->user_ns, &mnt_flags)) {
 		errorfcp(fc, "VFS", "Mount too revealing");
 		return ret;
 	}
@@ -4926,9 +4938,9 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 
 	if (flags & FSMOUNT_NAMESPACE)
 		return FD_ADD((flags & FSMOUNT_CLOEXEC) ? O_CLOEXEC : 0,
-			      open_new_namespace(&new_path, MOUNT_COPY_NEW));
+			      open_new_namespace(&new_path, MOUNT_COPY_NEW, user_ns));
 
-	ns = alloc_mnt_ns(current->nsproxy->mnt_ns->user_ns, MNT_NS_ANON);
+	ns = alloc_mnt_ns(user_ns, MNT_NS_ANON);
 	if (IS_ERR(ns))
 		return PTR_ERR(ns);
 	mnt = real_mount(new_path.mnt);
@@ -6901,13 +6913,19 @@ static bool mnt_already_visible(struct mnt_namespace *ns,
 	return false;
 }
 
-static bool mount_too_revealing(const struct super_block *sb, int *new_mnt_flags)
+/*
+ * Would a new mount of @sb, in a mount tree owned by @user_ns, show more than
+ * the caller's mount namespace does?
+ */
+static bool mount_too_revealing(const struct super_block *sb,
+				struct user_namespace *user_ns,
+				int *new_mnt_flags)
 {
 	const unsigned long required_iflags = SB_I_NOEXEC | SB_I_NODEV;
 	struct mnt_namespace *ns = current->nsproxy->mnt_ns;
 	unsigned long s_iflags;
 
-	if (ns->user_ns == &init_user_ns)
+	if (user_ns == &init_user_ns)
 		return false;
 
 	/* Can this filesystem be too revealing? */
