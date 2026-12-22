@@ -222,9 +222,6 @@ static int move_ptes(struct pagetable_move_control *pmc,
 	 * When need_rmap_locks is false, we use other ways to avoid
 	 * such races:
 	 *
-	 * - During exec() shift_arg_pages(), we use a specially tagged vma
-	 *   which rmap call sites look for using vma_is_temporary_stack().
-	 *
 	 * - During mremap(), new_vma is often known to be placed after vma
 	 *   in rmap traversal order. This ensures rmap will always observe
 	 *   either the old pte, or the new pte, or both (the page table locks
@@ -643,12 +640,8 @@ static bool can_align_down(struct pagetable_move_control *pmc,
 	 * of the corresponding VMA, we can't align down or we will destroy part
 	 * of the current mapping.
 	 */
-	if (!pmc->for_stack && vma->vm_start != addr_to_align)
+	if (vma->vm_start != addr_to_align)
 		return false;
-
-	/* In the stack case we explicitly permit in-VMA alignment. */
-	if (pmc->for_stack && addr_masked >= vma->vm_start)
-		return true;
 
 	/*
 	 * Make sure the realignment doesn't cause the address to fall on an
@@ -787,7 +780,7 @@ static unsigned long pmc_progress(struct pagetable_move_control *pmc)
 	return old_addr < orig_old_addr ? 0 : old_addr - orig_old_addr;
 }
 
-unsigned long move_page_tables(struct pagetable_move_control *pmc)
+static unsigned long move_page_tables(struct pagetable_move_control *pmc)
 {
 	unsigned long extent;
 	struct mmu_notifier_range range;

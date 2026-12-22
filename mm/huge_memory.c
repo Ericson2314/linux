@@ -248,9 +248,6 @@ unsigned long __thp_vma_allowable_orders(struct vm_area_struct *vma,
 	if (!vma_is_anonymous(vma))
 		return vma_can_map_huge_file(vma, vm_flags, type) ? orders : 0;
 
-	if (vma_is_temporary_stack(vma))
-		return 0;
-
 	/*
 	 * THPeligible bit of smaps should show 1 for proper VMAs even
 	 * though they don't have an anon rmap yet.

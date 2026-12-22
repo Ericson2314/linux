@@ -2416,11 +2416,6 @@ walk_done:
 	return ret;
 }
 
-static bool invalid_migration_vma(struct vm_area_struct *vma, void *arg)
-{
-	return vma_is_temporary_stack(vma);
-}
-
 static int folio_not_mapped(struct folio *folio)
 {
 	return !folio_mapped(folio);
@@ -2806,17 +2801,6 @@ void try_to_migrate(struct folio *folio, enum ttu_flags flags)
 	if (folio_is_zone_device(folio) &&
 	    (!folio_is_device_private(folio) && !folio_is_device_coherent(folio)))
 		return;
-
-	/*
-	 * During exec, a temporary VMA is setup and later moved.
-	 * The VMA is moved under the anon_vma lock but not the
-	 * page tables leading to a race where migration cannot
-	 * find the migration ptes. Rather than increasing the
-	 * locking requirements of exec(), migration skips
-	 * temporary VMAs until after exec() completes.
-	 */
-	if (!folio_test_ksm(folio) && folio_test_anon(folio))
-		rwc.invalid_vma = invalid_migration_vma;
 
 	if (flags & TTU_RMAP_LOCKED)
 		rmap_walk_locked(folio, &rwc);

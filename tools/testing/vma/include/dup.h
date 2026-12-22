@@ -194,7 +194,6 @@ enum {
 	DECLARE_VMA_BIT_ALIAS(MTE_ALLOWED, HIGH_ARCH_5),/* arm64 */
 #ifdef CONFIG_STACK_GROWSUP
 	DECLARE_VMA_BIT_ALIAS(STACK, GROWSUP),
-	DECLARE_VMA_BIT_ALIAS(STACK_EARLY, GROWSDOWN),
 #else
 	DECLARE_VMA_BIT_ALIAS(STACK, GROWSDOWN),
 #endif
@@ -243,13 +242,6 @@ enum {
 #define VM_NOHUGEPAGE	INIT_VM_FLAG(NOHUGEPAGE)
 #define VM_MERGEABLE	INIT_VM_FLAG(MERGEABLE)
 #define VM_STACK	INIT_VM_FLAG(STACK)
-#ifdef CONFIG_STACK_GROWSUP
-#define VM_STACK_EARLY	INIT_VM_FLAG(STACK_EARLY)
-#define VMA_STACK_EARLY mk_vma_flags(VMA_STACK_EARLY_BIT)
-#else
-#define VM_STACK_EARLY	VM_NONE
-#define VMA_STACK_EARLY EMPTY_VMA_FLAGS
-#endif
 #ifdef CONFIG_ARCH_HAS_PKEYS
 #define VM_PKEY_SHIFT ((__force int)VMA_HIGH_ARCH_0_BIT)
 /* Despite the naming, these are FLAGS not bits. */
@@ -314,11 +306,6 @@ enum {
 #else
 #define VM_DROPPABLE		VM_NONE
 #endif
-
-/* Bits set in the VMA until the stack is in its final location */
-#define VM_STACK_INCOMPLETE_SETUP (VM_RAND_READ | VM_SEQ_READ | VM_STACK_EARLY)
-#define VMA_STACK_INCOMPLETE_SETUP append_vma_flags(		\
-	VMA_STACK_EARLY, VMA_RAND_READ_BIT, VMA_SEQ_READ_BIT)
 
 #define TASK_EXEC_BIT(mm, tsk)						\
 		       ((mm_personality(mm, tsk) & READ_IMPLIES_EXEC) ? \
@@ -763,7 +750,6 @@ struct pagetable_move_control {
 	unsigned long len_in; /* Bytes to remap specified by user. */
 
 	bool need_rmap_locks; /* Do rmap locks need to be taken? */
-	bool for_stack; /* Is this an early temp stack being moved? */
 };
 
 #define PAGETABLE_MOVE(name, old_, new_, old_addr_, new_addr_, len_)	\
