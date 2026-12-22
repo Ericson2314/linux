@@ -20,6 +20,7 @@
 #include <linux/hugetlb.h>
 #include <linux/sched/mm.h>
 #include <linux/security.h>
+#include <asm/elf.h>
 #include <asm/mman.h>
 #include <asm/mmu.h>
 #include <asm/spu.h>
@@ -749,16 +750,12 @@ void slice_init_new_context_exec(struct mm_struct *mm)
 		bitmap_fill(mask->high_slices, SLICE_NUM_HIGH);
 }
 
-void slice_setup_new_exec(void)
+/* The address limit of the program being loaded into @mm by exec. */
+void hash__stage_exec(struct mm_struct *mm)
 {
-	struct mm_struct *mm = current->mm;
-
-	slice_dbg("slice_setup_new_exec(mm=%p)\n", mm);
-
-	if (!is_32bit_task())
-		return;
-
-	mm_ctx_set_slb_addr_limit(&mm->context, DEFAULT_MAP_WINDOW);
+	if (!radix_enabled() && mm->exec_compat)
+		mm_ctx_set_slb_addr_limit(&mm->context,
+					  DEFAULT_MAP_WINDOW_ABI(true));
 }
 
 void slice_set_range_psize(struct mm_struct *mm, unsigned long start,

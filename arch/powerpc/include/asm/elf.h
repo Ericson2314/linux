@@ -109,6 +109,12 @@ do {								\
 # define elf_read_implies_exec(ex, exec_stk) (exec_stk == EXSTACK_DEFAULT)
 #endif /* __powerpc64__ */
 
+#ifdef CONFIG_PPC_64S_HASH_MMU
+struct mm_struct;
+extern void hash__stage_exec(struct mm_struct *mm);
+#define arch_stage_exec(mm, ex)	hash__stage_exec(mm)
+#endif
+
 extern int dcache_bsize;
 extern int icache_bsize;
 extern int ucache_bsize;

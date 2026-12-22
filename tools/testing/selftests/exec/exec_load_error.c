@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * A program the ELF loader cannot load makes execve() fail instead of
- * killing the caller, on architectures that load it before the point of no
- * return (CONFIG_ARCH_HAS_STAGED_EXEC, so far x86-64).
+ * killing the caller, since it is loaded before the point of no return.
  */
 #define _GNU_SOURCE
 #include <elf.h>

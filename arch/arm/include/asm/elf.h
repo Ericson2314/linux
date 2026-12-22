@@ -142,8 +142,7 @@ extern unsigned int arm_elf_personality(const struct elf32_hdr *,
 
 struct task_struct;
 extern void elf_set_personality(struct task_struct *, const struct elf32_hdr *);
-#define TASK_SET_PERSONALITY(tsk, ex)	elf_set_personality(tsk, &(ex))
-#define SET_PERSONALITY(ex)		TASK_SET_PERSONALITY(current, ex)
+#define SET_PERSONALITY(ex)	elf_set_personality(current, &(ex))
 
 #ifdef CONFIG_MMU
 #ifdef CONFIG_VDSO

@@ -94,23 +94,32 @@ static inline bool elf_is_compat(const struct elfhdr *ex)
 	return IS_ENABLED(CONFIG_COMPAT) && ex->e_ident[EI_CLASS] == ELFCLASS32;
 }
 
-/* Only used where CONFIG_ARCH_HAS_STAGED_EXEC, which defines it. */
+#ifndef TASK_SIZE_ABI
+#define TASK_SIZE_ABI(compat) TASK_SIZE
+#endif
+
+/* Record what else the architecture needs to know to map into mm. */
+#ifndef arch_stage_exec
+#define arch_stage_exec(mm, ex) do { } while (0)
+#endif
+
+/*
+ * Record the ABI of the program being loaded on its mm, and return the
+ * personality it is to run with. SET_PERSONALITY2() gives current the same
+ * once it is to run the program.
+ */
 #ifndef STAGE_PERSONALITY
-#define STAGE_PERSONALITY(mm, ex, personality) ELF_PERSONALITY(ex, personality)
+#define STAGE_PERSONALITY(mm, ex, personality)			\
+({								\
+	(mm)->task_size = TASK_SIZE_ABI((mm)->exec_compat);	\
+	arch_stage_exec(mm, ex);				\
+	ELF_PERSONALITY(ex, personality);			\
+})
 #endif
 
 /* For architectures whose ELF_ET_DYN_BASE only follows current. */
 #ifndef ELF_ET_DYN_BASE_MM
 #define ELF_ET_DYN_BASE_MM(mm, tsk) ELF_ET_DYN_BASE
-#endif
-
-/* Architectures that cannot set up another task's ABI do it for current. */
-#ifndef TASK_SET_PERSONALITY2
-#define TASK_SET_PERSONALITY2(tsk, ex, state)		\
-do {							\
-	WARN_ON_ONCE((tsk) != current);			\
-	SET_PERSONALITY2(ex, state);			\
-} while (0)
 #endif
 
 /*
@@ -946,7 +955,7 @@ static int commit_elf_binary(struct linux_binprm *bprm)
 	}
 
 	/* Give current the ABI and personality the image was loaded for. */
-	TASK_SET_PERSONALITY2(current, *elf_ex, &loaded->arch_state);
+	SET_PERSONALITY2(*elf_ex, &loaded->arch_state);
 	current->personality = mm->exec_personality;
 	if (mm->exec_randomize)
 		current->flags |= PF_RANDOMIZE;
@@ -980,6 +989,7 @@ static int load_elf_binary(struct linux_binprm *bprm)
 	struct mm_struct *mm;
 	struct elf_loaded loaded;
 	const struct cred *old_cred = NULL;
+	unsigned int personality;
 
 	retval = -ENOEXEC;
 	/* First of all, some simple consistency checks */
@@ -1146,57 +1156,31 @@ out_free_interp:
 
 	const int snapshot_randomize_va_space = READ_ONCE(randomize_va_space);
 
-	if (IS_ENABLED(CONFIG_ARCH_HAS_STAGED_EXEC)) {
-		unsigned int personality;
+	/*
+	 * Load the program into bprm->mm while current is untouched,
+	 * so that a failure is returned to the caller, and leave
+	 * committing to it to commit_elf_binary(). Mapping into mm
+	 * follows the ABI, personality and randomization recorded on it
+	 * here: see mm_personality().
+	 */
+	mm = bprm->mm;
+	mm->exec_compat = elf_is_compat(elf_ex);
+	retval = exec_prepare_creds(bprm);
+	if (retval)
+		goto out_free_dentry;
 
-		/*
-		 * Load the program into bprm->mm while current is untouched,
-		 * so that a failure is returned to the caller, and leave
-		 * committing to it to commit_elf_binary(). Mapping into mm
-		 * follows the ABI, personality and randomization recorded on it
-		 * here: see mm_personality().
-		 */
-		mm = bprm->mm;
-		mm->exec_compat = elf_is_compat(elf_ex);
-		retval = exec_prepare_creds(bprm);
-		if (retval)
-			goto out_free_dentry;
+	personality = STAGE_PERSONALITY(mm, *elf_ex,
+			tsk->personality & ~bprm->per_clear);
+	if (elf_read_implies_exec(*elf_ex, executable_stack))
+		personality |= READ_IMPLIES_EXEC;
+	mm->exec_personality = personality;
+	mm->exec_randomize = !(personality & ADDR_NO_RANDOMIZE) &&
+			     snapshot_randomize_va_space;
 
-		personality = STAGE_PERSONALITY(mm, *elf_ex,
-				tsk->personality & ~bprm->per_clear);
-		if (elf_read_implies_exec(*elf_ex, executable_stack))
-			personality |= READ_IMPLIES_EXEC;
-		mm->exec_personality = personality;
-		mm->exec_randomize = !(personality & ADDR_NO_RANDOMIZE) &&
-				     snapshot_randomize_va_space;
+	exec_stage_layout(bprm, tsk);
 
-		exec_stage_layout(bprm, tsk);
-
-		/* Load as the new program, which the LSMs check mappings for. */
-		old_cred = override_creds(bprm->cred);
-	} else {
-		/* Flush all traces of the currently running executable */
-		retval = begin_new_exec(bprm);
-		if (retval)
-			goto out_free_dentry;
-		mm = tsk->mm;
-		mm->exec_compat = elf_is_compat(elf_ex);
-
-		/* Do this immediately, since STACK_TOP as used in setup_arg_pages
-		   may depend on the personality.  */
-		TASK_SET_PERSONALITY2(tsk, *elf_ex, &arch_state);
-		if (elf_read_implies_exec(*elf_ex, executable_stack))
-			tsk->personality |= READ_IMPLIES_EXEC;
-
-		if (!(tsk->personality & ADDR_NO_RANDOMIZE) && snapshot_randomize_va_space)
-			tsk->flags |= PF_RANDOMIZE;
-
-		/* Mapping into mm follows these: see mm_personality(). */
-		mm->exec_personality = tsk->personality;
-		mm->exec_randomize = tsk->flags & PF_RANDOMIZE;
-
-		setup_new_exec(bprm);
-	}
+	/* Load as the new program, which the LSMs check mappings for. */
+	old_cred = override_creds(bprm->cred);
 
 	/* Do this so that we can load the interpreter, if need be.  We will
 	   change some of these later */
@@ -1534,15 +1518,11 @@ out_free_interp:
 		.brk_moved	 = brk_moved,
 	};
 
-	if (IS_ENABLED(CONFIG_ARCH_HAS_STAGED_EXEC)) {
-		bprm->commit_data = kmemdup(&loaded, sizeof(loaded), GFP_KERNEL);
-		retval = -ENOMEM;
-		if (!bprm->commit_data)
-			goto out;
-		bprm->commit = commit_elf_binary;
-	} else {
-		start_elf_binary(bprm, &loaded);
-	}
+	retval = -ENOMEM;
+	bprm->commit_data = kmemdup(&loaded, sizeof(loaded), GFP_KERNEL);
+	if (!bprm->commit_data)
+		goto out;
+	bprm->commit = commit_elf_binary;
 	retval = 0;
 out:
 	if (old_cred)

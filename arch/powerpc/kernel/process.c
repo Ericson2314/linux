@@ -1596,11 +1596,6 @@ void flush_thread(void)
 
 void arch_setup_new_exec(void)
 {
-
-#ifdef CONFIG_PPC_BOOK3S_64
-	if (!radix_enabled())
-		hash__setup_new_exec();
-#endif
 	/*
 	 * If we exec out of a kernel thread then thread.regs will not be
 	 * set.  Do it now.

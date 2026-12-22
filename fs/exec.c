@@ -2253,7 +2253,7 @@ static inline struct user_arg_ptr compat_arg(const compat_uptr_t __user *p)
 }
 #endif
 
-#ifdef CONFIG_ARCH_HAS_STAGED_EXEC
+#ifdef CONFIG_MMU
 /* exec_load() with the root, working directory and credentials of @task. */
 static struct linux_binprm *__exec_load(struct task_struct *task, int fd,
 					struct filename *filename,
@@ -2393,7 +2393,7 @@ void exec_discard(struct linux_binprm *bprm)
 {
 	free_bprm(bprm);
 }
-#endif /* CONFIG_ARCH_HAS_STAGED_EXEC */
+#endif /* CONFIG_MMU */
 
 /* Record that @mm runs a program of the format @new. */
 void set_binfmt_mm(struct mm_struct *mm, struct linux_binfmt *new)

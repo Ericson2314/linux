@@ -32,12 +32,13 @@
 #define TASK_SIZE32	0x100000000UL
 #define TASK_SIZE64     (0x1UL << ((cpu_vabits > VA_BITS) ? VA_BITS : cpu_vabits))
 
-#define TASK_SIZE	(test_thread_flag(TIF_32BIT_ADDR) ? TASK_SIZE32 : TASK_SIZE64)
+#define TASK_SIZE_ABI(compat)	((compat) ? TASK_SIZE32 : TASK_SIZE64)
+#define TASK_SIZE	TASK_SIZE_ABI(test_thread_flag(TIF_32BIT_ADDR))
 #define TASK_SIZE_MIN	TASK_SIZE32
 #define STACK_TOP_MAX	TASK_SIZE64
 
 #define TASK_SIZE_OF(tsk)						\
-	(test_tsk_thread_flag(tsk, TIF_32BIT_ADDR) ? TASK_SIZE32 : TASK_SIZE64)
+	TASK_SIZE_ABI(test_tsk_thread_flag(tsk, TIF_32BIT_ADDR))
 
 #define TASK_IS_32BIT_ADDR test_thread_flag(TIF_32BIT_ADDR)
 

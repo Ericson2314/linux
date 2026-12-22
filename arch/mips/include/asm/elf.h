@@ -328,6 +328,8 @@ extern struct mips_abi mips_abi_n32;
 
 #ifdef CONFIG_32BIT
 
+#define mips_elf_abi(ex)	(&mips_abi)
+
 #define ELF_PERSONALITY(ex, pers)					\
 	(personality(pers) == PER_LINUX ? (pers) : PER_LINUX)
 
@@ -336,7 +338,7 @@ do {									\
 	clear_thread_flag(TIF_HYBRID_FPREGS);				\
 	set_thread_flag(TIF_32BIT_FPREGS);				\
 									\
-	current->mm->context.abi = &mips_abi;				\
+	current->mm->context.abi = mips_elf_abi(ex);			\
 									\
 	mips_set_personality_fp(state);					\
 	mips_set_personality_nan(state);				\
@@ -417,6 +419,8 @@ do {									\
 } while (0)
 
 #endif /* CONFIG_64BIT */
+
+#define arch_stage_exec(mm, ex)	((mm)->context.abi = mips_elf_abi(ex))
 
 #define CORE_DUMP_USE_REGSET
 #define ELF_EXEC_PAGESIZE	PAGE_SIZE

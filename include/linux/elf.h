@@ -24,21 +24,8 @@
 #endif
 
 #ifndef SET_PERSONALITY
-#define TASK_SET_PERSONALITY(tsk, ex) \
-	((tsk)->personality = ELF_PERSONALITY(ex, (tsk)->personality))
 #define SET_PERSONALITY(ex) \
-	TASK_SET_PERSONALITY(current, ex)
-#endif
-
-/*
- * TASK_SET_PERSONALITY2() sets up the ABI of a task other than current, for
- * an architecture that can do so with TASK_SET_PERSONALITY() and needs no
- * SET_PERSONALITY2(). binfmt_elf.c falls back to SET_PERSONALITY2() on
- * current for the others.
- */
-#if !defined(SET_PERSONALITY2) && defined(TASK_SET_PERSONALITY)
-#define TASK_SET_PERSONALITY2(tsk, ex, state) \
-	TASK_SET_PERSONALITY(tsk, ex)
+	set_personality(ELF_PERSONALITY(ex, current->personality))
 #endif
 
 #ifndef SET_PERSONALITY2
