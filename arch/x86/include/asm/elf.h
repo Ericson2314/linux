@@ -221,8 +221,17 @@ do {								\
 
 /* I'm not sure if we can use '-' here */
 #define ELF_PLATFORM       ("x86_64")
+struct mm_struct;
 extern void mm_set_personality_64bit(struct mm_struct *mm);
 extern void mm_set_personality_ia32(struct mm_struct *mm, bool x32);
+extern unsigned int stage_personality_64bit(struct mm_struct *mm,
+					    unsigned int personality);
+extern unsigned int stage_personality_ia32(struct mm_struct *mm,
+					   unsigned int personality, bool x32);
+#define STAGE_PERSONALITY(mm, ex, personality)				\
+	stage_personality_64bit(mm, personality)
+#define COMPAT_STAGE_PERSONALITY(mm, ex, personality)			\
+	stage_personality_ia32(mm, personality, (ex).e_machine == EM_X86_64)
 extern void task_set_personality_64bit(struct task_struct *tsk);
 extern void set_personality_64bit(void);
 extern int force_personality32;

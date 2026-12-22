@@ -69,6 +69,30 @@
 
 static int load_elf_binary(struct linux_binprm *bprm);
 
+/*
+ * Fill in AT_EXECFD once begin_new_exec() has installed the descriptor, when
+ * the tables were written before it.
+ */
+static int fill_execfd_auxv(struct linux_binprm *bprm, struct mm_struct *mm)
+{
+	elf_addr_t *auxv = (elf_addr_t *)mm->saved_auxv;
+	int i;
+
+	for (i = 0; auxv[i] != AT_NULL; i += 2) {
+		if (auxv[i] != AT_EXECFD)
+			continue;
+		auxv[i + 1] = bprm->execfd;
+		return exec_copy_to_mm(mm, bprm->auxv + (i + 1) * sizeof(*auxv),
+				       &auxv[i + 1], sizeof(*auxv));
+	}
+	return 0;
+}
+
+/* Only used where CONFIG_ARCH_HAS_STAGED_EXEC, which defines it. */
+#ifndef STAGE_PERSONALITY
+#define STAGE_PERSONALITY(mm, ex, personality) (personality)
+#endif
+
 /* For architectures whose STACK_TOP and ELF_ET_DYN_BASE only follow current. */
 #ifndef STACK_TOP_MM
 #define STACK_TOP_MM(mm, tsk) STACK_TOP
@@ -380,6 +404,7 @@ create_elf_tables(struct linux_binprm *bprm, struct mm_struct *mm,
 	mm->env_end = p;
 
 	/* Put the elf_info on the stack in the right place.  */
+	bprm->auxv = (unsigned long)sp;
 	if (exec_copy_to_mm(mm, (unsigned long)sp, mm->saved_auxv,
 			    ei_index * sizeof(elf_addr_t)))
 		return -EFAULT;
@@ -881,6 +906,7 @@ static int load_elf_binary(struct linux_binprm *bprm)
 	struct task_struct *tsk = current;
 	struct mm_struct *mm;
 	struct pt_regs *regs;
+	const struct cred *old_cred = NULL;
 
 	retval = -ENOEXEC;
 	/* First of all, some simple consistency checks */
@@ -1045,27 +1071,56 @@ out_free_interp:
 	if (retval)
 		goto out_free_dentry;
 
-	/* Flush all traces of the currently running executable */
-	retval = begin_new_exec(bprm);
-	if (retval)
-		goto out_free_dentry;
-	mm = tsk->mm;
-
-	/* Do this immediately, since STACK_TOP as used in setup_arg_pages
-	   may depend on the personality.  */
-	TASK_SET_PERSONALITY2(tsk, *elf_ex, &arch_state);
-	if (elf_read_implies_exec(*elf_ex, executable_stack))
-		tsk->personality |= READ_IMPLIES_EXEC;
-
 	const int snapshot_randomize_va_space = READ_ONCE(randomize_va_space);
-	if (!(tsk->personality & ADDR_NO_RANDOMIZE) && snapshot_randomize_va_space)
-		tsk->flags |= PF_RANDOMIZE;
 
-	/* Mapping into mm follows these: see mm_personality(). */
-	mm->exec_personality = tsk->personality;
-	mm->exec_randomize = tsk->flags & PF_RANDOMIZE;
+	if (IS_ENABLED(CONFIG_ARCH_HAS_STAGED_EXEC)) {
+		unsigned int personality;
 
-	setup_new_exec(bprm);
+		/*
+		 * Load the program into bprm->mm while current is untouched,
+		 * so that a failure is returned to the caller, and commit it
+		 * below. Mapping into mm follows the ABI, personality and
+		 * randomization recorded on it here: see mm_personality().
+		 */
+		mm = bprm->mm;
+		retval = exec_prepare_creds(bprm);
+		if (retval)
+			goto out_free_dentry;
+
+		personality = STAGE_PERSONALITY(mm, *elf_ex,
+				tsk->personality & ~bprm->per_clear);
+		if (elf_read_implies_exec(*elf_ex, executable_stack))
+			personality |= READ_IMPLIES_EXEC;
+		mm->exec_personality = personality;
+		mm->exec_randomize = !(personality & ADDR_NO_RANDOMIZE) &&
+				     snapshot_randomize_va_space;
+
+		exec_stage_layout(bprm, tsk);
+
+		/* Load as the new program, which the LSMs check mappings for. */
+		old_cred = override_creds(bprm->cred);
+	} else {
+		/* Flush all traces of the currently running executable */
+		retval = begin_new_exec(bprm);
+		if (retval)
+			goto out_free_dentry;
+		mm = tsk->mm;
+
+		/* Do this immediately, since STACK_TOP as used in setup_arg_pages
+		   may depend on the personality.  */
+		TASK_SET_PERSONALITY2(tsk, *elf_ex, &arch_state);
+		if (elf_read_implies_exec(*elf_ex, executable_stack))
+			tsk->personality |= READ_IMPLIES_EXEC;
+
+		if (!(tsk->personality & ADDR_NO_RANDOMIZE) && snapshot_randomize_va_space)
+			tsk->flags |= PF_RANDOMIZE;
+
+		/* Mapping into mm follows these: see mm_personality(). */
+		mm->exec_personality = tsk->personality;
+		mm->exec_randomize = tsk->flags & PF_RANDOMIZE;
+
+		setup_new_exec(bprm);
+	}
 
 	/* Do this so that we can load the interpreter, if need be.  We will
 	   change some of these later */
@@ -1385,11 +1440,6 @@ out_free_interp:
 		brk_moved = true;
 	}
 
-#ifdef compat_brk_randomized
-	if (brk_moved)
-		tsk->brk_randomized = 1;
-#endif
-
 	if (mm_personality(mm, tsk) & MMAP_PAGE_ZERO) {
 		/* Why this, you ask???  Well SVr4 maps page 0 as read-only,
 		   and some applications "depend" upon this behavior.
@@ -1400,6 +1450,35 @@ out_free_interp:
 		if (!error)
 			mseal_mmap_page_zero(mm, tsk);
 	}
+
+	if (IS_ENABLED(CONFIG_ARCH_HAS_STAGED_EXEC)) {
+		revert_creds(old_cred);
+		old_cred = NULL;
+
+		/* Flush all traces of the currently running executable */
+		retval = begin_new_exec(bprm);
+		if (retval)
+			goto out;
+
+		if (bprm->have_execfd) {
+			retval = fill_execfd_auxv(bprm, mm);
+			if (retval)
+				goto out;
+		}
+
+		/* Give current the ABI and personality the image was loaded for. */
+		TASK_SET_PERSONALITY2(tsk, *elf_ex, &arch_state);
+		tsk->personality = mm->exec_personality;
+		if (mm->exec_randomize)
+			tsk->flags |= PF_RANDOMIZE;
+
+		setup_new_exec(bprm);
+	}
+
+#ifdef compat_brk_randomized
+	if (brk_moved)
+		tsk->brk_randomized = 1;
+#endif
 
 	regs = current_pt_regs();
 #ifdef ELF_PLAT_INIT
@@ -1420,6 +1499,8 @@ out_free_interp:
 	START_THREAD(elf_ex, regs, elf_entry, bprm->p);
 	retval = 0;
 out:
+	if (old_cred)
+		revert_creds(old_cred);
 	return retval;
 
 	/* error cleanup */

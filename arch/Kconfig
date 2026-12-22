@@ -1210,6 +1210,16 @@ config PGTABLE_LEVELS
 	int
 	default 2
 
+config ARCH_HAS_STAGED_EXEC
+	bool
+	help
+	  The ELF loader maps a new program into its address space before
+	  exec's point of no return, so that a failure to load it is
+	  returned to the caller. The architecture defines
+	  STAGE_PERSONALITY() and follows mm_personality(), mm_randomize()
+	  and mm_task_size() for an mm being loaded in its layout, placement
+	  and vdso code.
+
 config ARCH_HAS_ELF_RANDOMIZE
 	bool
 	help

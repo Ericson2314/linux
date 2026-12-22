@@ -58,6 +58,10 @@ struct linux_binprm {
 		point_of_no_return:1,
 		/* Set when "comm" must come from the dentry. */
 		comm_from_dentry:1,
+		/* Set once exec_prepare_creds() has computed the new creds. */
+		creds_prepared:1,
+		/* Set once exec_stage_layout() has laid out bprm->mm. */
+		layout_staged:1,
 		/*
 		 * Set by user space to check executability according to the
 		 * caller's environment.
@@ -79,6 +83,7 @@ struct linux_binprm {
 	struct binfmt_misc_bpf;	/* bpf handler interpreter selection */
 	unsigned interp_flags;
 	int execfd;		/* File descriptor of the executable */
+	unsigned long auxv;	/* Where the aux vector is in the new stack */
 	unsigned long exec;
 
 	struct rlimit rlim_stack; /* Saved RLIMIT_STACK used during exec. */
@@ -161,6 +166,8 @@ extern void unregister_binfmt(struct linux_binfmt *);
 
 extern int __must_check remove_arg_zero(struct linux_binprm *);
 extern int begin_new_exec(struct linux_binprm * bprm);
+extern int exec_prepare_creds(struct linux_binprm *bprm);
+extern void exec_stage_layout(struct linux_binprm *bprm, struct task_struct *tsk);
 extern void setup_new_exec(struct linux_binprm * bprm);
 extern void finalize_exec(struct linux_binprm *bprm);
 extern void would_dump(struct linux_binprm *, struct file *);

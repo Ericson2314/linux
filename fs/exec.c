@@ -1262,7 +1262,7 @@ int begin_new_exec(struct linux_binprm * bprm)
 		return -ENOEXEC;
 
 	/* Once we are committed compute the creds */
-	retval = bprm_creds_from_file(bprm);
+	retval = exec_prepare_creds(bprm);
 	if (retval)
 		return retval;
 
@@ -1480,12 +1480,47 @@ long exec_strnlen_mm(struct mm_struct *mm, unsigned long addr, long n)
 }
 EXPORT_SYMBOL(exec_strnlen_mm);
 
+/*
+ * Compute the credentials of the new program, before the point of no return.
+ * begin_new_exec() does this itself unless it has been done already.
+ */
+int exec_prepare_creds(struct linux_binprm *bprm)
+{
+	int retval;
+
+	if (bprm->creds_prepared)
+		return 0;
+	retval = bprm_creds_from_file(bprm);
+	if (!retval)
+		bprm->creds_prepared = 1;
+	return retval;
+}
+EXPORT_SYMBOL(exec_prepare_creds);
+
+/*
+ * Lay out bprm->mm for @tsk, for a loader that maps the new program before
+ * committing it, once the ABI, personality and randomization recorded on the
+ * mm are those of the new program; setup_new_exec() then leaves the layout
+ * alone.
+ */
+void exec_stage_layout(struct linux_binprm *bprm, struct task_struct *tsk)
+{
+	/* As exec_reset_task() does, before the layout looks at it. */
+	if (bprm->secureexec && bprm->rlim_stack.rlim_cur > _STK_LIM)
+		bprm->rlim_stack.rlim_cur = _STK_LIM;
+
+	arch_pick_mmap_layout(bprm->mm, tsk, &bprm->rlim_stack);
+	bprm->layout_staged = 1;
+}
+EXPORT_SYMBOL(exec_stage_layout);
+
 void setup_new_exec(struct linux_binprm * bprm)
 {
 	/* Setup things that can depend upon the personality */
 	struct task_struct *me = current;
 
-	arch_pick_mmap_layout(me->mm, me, &bprm->rlim_stack);
+	if (!bprm->layout_staged)
+		arch_pick_mmap_layout(me->mm, me, &bprm->rlim_stack);
 
 	arch_setup_new_exec();
 
@@ -1493,9 +1528,14 @@ void setup_new_exec(struct linux_binprm * bprm)
 	 * depend on TIF_32BIT which is only updated in flush_thread() on
 	 * some architectures like powerpc
 	 */
-	me->mm->task_size = TASK_SIZE_OF(me);
+	if (!bprm->layout_staged)
+		me->mm->task_size = TASK_SIZE_OF(me);
 	up_write(&me->signal->exec_update_lock);
 	mutex_unlock(&me->signal->cred_guard_mutex);
+
+	/* The program was mapped before it was current's: report it now. */
+	if (bprm->layout_staged)
+		perf_event_mmap_exec();
 
 	/* The exec locks are dropped: release the old address space now. */
 	if (bprm->old_mm) {

@@ -743,6 +743,37 @@ void mm_set_personality_ia32(struct mm_struct *mm, bool x32)
 	__set_bit(MM_CONTEXT_ADDR32, &mm->context.flags);
 }
 
+/*
+ * Stage the 64-bit program exec is loading into @mm: give the mm its ABI and
+ * size, and return the personality the task will get from @personality, as
+ * task_set_personality_64bit() does when exec commits.
+ */
+unsigned int stage_personality_64bit(struct mm_struct *mm,
+				     unsigned int personality)
+{
+	mm_set_personality_64bit(mm);
+	mm->task_size = TASK_SIZE_MAX;
+	return personality & ~READ_IMPLIES_EXEC;
+}
+
+/* As stage_personality_64bit(), for an ia32 or x32 program. */
+unsigned int stage_personality_ia32(struct mm_struct *mm,
+				    unsigned int personality, bool x32)
+{
+	mm_set_personality_ia32(mm, x32);
+	if (x32) {
+#ifdef CONFIG_X86_X32_ABI
+		personality &= ~READ_IMPLIES_EXEC;
+#endif
+	} else {
+#ifdef CONFIG_IA32_EMULATION
+		personality |= force_personality32;
+#endif
+	}
+	mm->task_size = __task_size_32bit(personality);
+	return personality;
+}
+
 void task_set_personality_64bit(struct task_struct *tsk)
 {
 	/* inherit personality from parent */
