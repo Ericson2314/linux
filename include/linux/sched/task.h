@@ -45,6 +45,7 @@ struct kernel_clone_args {
 	/* Number of elements in *set_tid */
 	size_t set_tid_size;
 	int cgroup;
+	struct file *cgroup_file;	/* used instead of that if set */
 	int idle;
 	int (*fn)(void *);
 	void *fn_arg;

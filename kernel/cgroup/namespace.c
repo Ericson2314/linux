@@ -45,9 +45,14 @@ void free_cgroup_ns(struct cgroup_namespace *ns)
 }
 EXPORT_SYMBOL(free_cgroup_ns);
 
+/*
+ * The root of a new cgroup namespace is where @root, or by default current,
+ * is.
+ */
 struct cgroup_namespace *copy_cgroup_ns(u64 flags,
 					struct user_namespace *user_ns,
-					struct cgroup_namespace *old_ns)
+					struct cgroup_namespace *old_ns,
+					struct css_set *root)
 {
 	struct cgroup_namespace *new_ns;
 	struct ucounts *ucounts;
@@ -68,7 +73,7 @@ struct cgroup_namespace *copy_cgroup_ns(u64 flags,
 
 	/* It is not safe to take cgroup_mutex here */
 	spin_lock_irq(&css_set_lock);
-	cset = task_css_set(current);
+	cset = root ?: task_css_set(current);
 	get_css_set(cset);
 	spin_unlock_irq(&css_set_lock);
 

@@ -132,7 +132,7 @@ int nsproxy_copy_ns(struct nsproxy *new, const struct nsproxy *old,
 		new->pid_ns_for_children = ns;
 		return 0;
 	case CLONE_NEWCGROUP:
-		ns = copy_cgroup_ns(flags, user_ns, old->cgroup_ns);
+		ns = copy_cgroup_ns(flags, user_ns, old->cgroup_ns, NULL);
 		if (IS_ERR(ns))
 			return PTR_ERR(ns);
 		new->cgroup_ns = ns;
