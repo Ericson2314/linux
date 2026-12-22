@@ -128,6 +128,35 @@ struct pidfd_config_personality {
 };
 #endif
 
+#ifndef PIDFD_CONFIG_SET_ID_MAP
+#define PIDFD_CONFIG_SET_ID_MAP	14
+#define PIDFD_CONFIG_SET_CGROUP	15
+
+struct pidfd_config_cgroup {
+	int32_t fd;
+	uint32_t __reserved;
+};
+
+#define PIDFD_ID_MAP_UID	1
+#define PIDFD_ID_MAP_GID	2
+
+#define PIDFD_ID_MAP_DENY_SETGROUPS	(1U << 0)
+
+struct pidfd_id_extent {
+	uint32_t first;
+	uint32_t lower_first;
+	uint32_t count;
+};
+
+struct pidfd_config_id_map {
+	uint64_t extents;
+	uint32_t nr_extents;
+	uint32_t type;
+	uint32_t flags;
+	uint32_t __reserved;
+};
+#endif
+
 #ifndef CLONE_NEWTIME
 #define CLONE_NEWTIME 0x00000080
 #endif
@@ -1255,6 +1284,187 @@ TEST(embryo_start_can_be_retried)
 	ASSERT_EQ(run_capture(b, "echo again", out, sizeof(out)), 0);
 	ASSERT_STREQ(out, "again");
 	close(b);
+}
+
+static int set_id_map(int b, uint32_t type, uint32_t flags,
+		      uint32_t first, uint32_t lower_first, uint32_t count)
+{
+	struct pidfd_id_extent extent = {
+		.first = first, .lower_first = lower_first, .count = count,
+	};
+	struct pidfd_config_id_map arg = {
+		.extents = (uintptr_t)&extent,
+		.nr_extents = 1,
+		.type = type,
+		.flags = flags,
+	};
+
+	return sys_pidfd_config(b, PIDFD_CONFIG_SET_ID_MAP, &arg, sizeof(arg));
+}
+
+/* A new user namespace, with those that need privileges over it. */
+static int new_user_ns(int b)
+{
+	if (set_ns(b, CLONE_NEWUSER, PIDFD_NS_NEW) ||
+	    set_ns(b, CLONE_NEWUTS, PIDFD_NS_NEW) ||
+	    set_ns(b, CLONE_NEWNET, PIDFD_NS_NEW) ||
+	    set_ns(b, CLONE_NEWNS, PIDFD_NS_SHARE) ||
+	    share_ns_except(b, CLONE_NEWUSER | CLONE_NEWUTS | CLONE_NEWNET))
+		return -1;
+	return set_dir(b, PIDFD_CONFIG_SET_ROOT, AT_FDCWD) ?:
+	       set_dir(b, PIDFD_CONFIG_SET_CWD, AT_FDCWD);
+}
+
+TEST(embryo_new_user_namespace)
+{
+	struct pidfd_config_ids ids = { .uid = 0, .gid = 0 };
+	char out[64];
+	int b;
+
+	ASSERT_EQ(geteuid(), 0);
+	b = embryo_new();
+	ASSERT_GE(b, 0);
+	/* There is no map to set in the caller's. */
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, 100000, 1), -1);
+	ASSERT_EQ(errno, EPERM);
+	ASSERT_EQ(new_user_ns(b), 0);
+	/* Without a map there are no ids. */
+	ASSERT_EQ(sys_pidfd_config(b, PIDFD_CONFIG_SET_IDS, &ids, sizeof(ids)), -1);
+	ASSERT_EQ(errno, EINVAL);
+
+	ASSERT_EQ(set_id_map(b, 3, 0, 0, 100000, 1), -1);
+	ASSERT_EQ(errno, EINVAL);
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_UID, PIDFD_ID_MAP_DENY_SETGROUPS,
+			     0, 100000, 1), -1);
+	ASSERT_EQ(errno, EINVAL);
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, 100000, 0), -1);
+	ASSERT_EQ(errno, EINVAL);
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, 100000, 1000), 0);
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_GID, 0, 0, 200000, 1000), 0);
+	/* Each can be set once. */
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, 100000, 1), -1);
+	ASSERT_EQ(errno, EPERM);
+	ASSERT_EQ(sys_pidfd_config(b, PIDFD_CONFIG_SET_IDS, &ids, sizeof(ids)), 0);
+
+	ASSERT_EQ(run_capture(b, "id -u; id -g; echo $(cat /proc/self/uid_map /proc/self/gid_map); hostname embryo && hostname",
+			      out, sizeof(out)), 0);
+	EXPECT_STREQ(out, "0\n0\n0 100000 1000 0 200000 1000\nembryo");
+	close(b);
+}
+
+/* What anyone may do with unshare() and the files in /proc. */
+TEST(embryo_new_user_namespace_unprivileged)
+{
+	int pipefd[2], status;
+	char out[64];
+	pid_t pid;
+
+	ASSERT_EQ(pipe2(pipefd, O_CLOEXEC), 0);
+	pid = fork();
+	ASSERT_GE(pid, 0);
+	if (!pid) {
+		int b, c;
+
+		if (setresgid(NOBODY, NOBODY, NOBODY) ||
+		    setresuid(NOBODY, NOBODY, NOBODY))
+			_exit(1);
+		b = embryo_new();
+		if (b < 0 || new_user_ns(b))
+			_exit(2);
+		/* Someone else's id, or more than one. */
+		if (set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, 0, 1) != -1 ||
+		    errno != EPERM)
+			_exit(3);
+		if (set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, NOBODY, 2) != -1 ||
+		    errno != EPERM)
+			_exit(4);
+		if (set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, NOBODY, 1))
+			_exit(5);
+		/* One's own group takes giving up setgroups(). */
+		if (set_id_map(b, PIDFD_ID_MAP_GID, 0, 0, NOBODY, 1) != -1 ||
+		    errno != EPERM)
+			_exit(6);
+		if (set_id_map(b, PIDFD_ID_MAP_GID, PIDFD_ID_MAP_DENY_SETGROUPS,
+			       0, NOBODY, 1))
+			_exit(7);
+		if (set_fd(b, pipefd[1], STDOUT_FILENO))
+			_exit(8);
+		c = run_sh(b, "id -u; id -g; cat /proc/self/setgroups");
+		if (c < 0)
+			_exit(9);
+		_exit(wait_pidfd(c) ? 10 : 0);
+	}
+	close(pipefd[1]);
+	read_all(pipefd[0], out, sizeof(out));
+	EXPECT_STREQ(out, "0\n0\ndeny");
+	close(pipefd[0]);
+	ASSERT_EQ(waitpid(pid, &status, 0), pid);
+	ASSERT_TRUE(WIFEXITED(status));
+	EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+static int set_cgroup(int b, int fd)
+{
+	struct pidfd_config_cgroup arg = { .fd = fd };
+
+	return sys_pidfd_config(b, PIDFD_CONFIG_SET_CGROUP, &arg, sizeof(arg));
+}
+
+TEST(embryo_cgroup)
+{
+	char mnt[] = "/tmp/embryo-cgroup-XXXXXX", path[64], out[128];
+	int b, fd, root;
+
+	ASSERT_NE(mkdtemp(mnt), NULL);
+	if (mount("none", mnt, "cgroup2", 0, NULL)) {
+		rmdir(mnt);
+		SKIP(return, "no cgroup2");
+	}
+	snprintf(path, sizeof(path), "%s/embryo-test", mnt);
+	ASSERT_EQ(mkdir(path, 0755), 0);
+	fd = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	ASSERT_GE(fd, 0);
+
+	b = embryo_like_fork();
+	ASSERT_GE(b, 0);
+	ASSERT_EQ(set_cgroup(b, -1), -1);
+	ASSERT_EQ(errno, EBADF);
+	/* It has to be a cgroup. */
+	root = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	ASSERT_GE(root, 0);
+	ASSERT_EQ(set_cgroup(b, root), -1);
+	ASSERT_EQ(errno, EBADF);
+	close(root);
+	ASSERT_EQ(set_cgroup(b, fd), 0);
+	ASSERT_EQ(run_capture(b, "grep ^0:: /proc/self/cgroup", out, sizeof(out)), 0);
+	EXPECT_STREQ(out, "0::/embryo-test");
+	close(b);
+
+	/* A cgroup namespace that comes after it is rooted there. */
+	b = embryo_new();
+	ASSERT_GE(b, 0);
+	ASSERT_EQ(set_cgroup(b, fd), 0);
+	ASSERT_EQ(set_ns(b, CLONE_NEWCGROUP, PIDFD_NS_NEW), 0);
+	ASSERT_EQ(share_ns_except(b, CLONE_NEWCGROUP), 0);
+	ASSERT_EQ(set_ns(b, CLONE_NEWNS, PIDFD_NS_SHARE), 0);
+	ASSERT_EQ(set_dir(b, PIDFD_CONFIG_SET_ROOT, AT_FDCWD), 0);
+	ASSERT_EQ(set_dir(b, PIDFD_CONFIG_SET_CWD, AT_FDCWD), 0);
+	ASSERT_EQ(run_capture(b, "grep ^0:: /proc/self/cgroup", out, sizeof(out)), 0);
+	EXPECT_STREQ(out, "0::/");
+	close(b);
+
+	/* If it is gone by then the process cannot be started. */
+	b = embryo_like_fork();
+	ASSERT_GE(b, 0);
+	ASSERT_EQ(set_cgroup(b, fd), 0);
+	ASSERT_EQ(rmdir(path), 0);
+	ASSERT_EQ(run_sh(b, "true"), -1);
+	ASSERT_TRUE(errno == ENOENT || errno == ENODEV);
+	close(b);
+
+	close(fd);
+	umount(mnt);
+	rmdir(mnt);
 }
 
 /*
