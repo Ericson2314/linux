@@ -80,6 +80,7 @@ static inline void ppc_elf_core_copy_regs(elf_gregset_t elf_regs,
 #endif /* __powerpc64__ */
 
 #ifdef __powerpc64__
+# define ELF_PERSONALITY(ex, pers)	per_linux_or_linux32(pers)
 # define SET_PERSONALITY(ex)					\
 do {								\
 	if (((ex).e_flags & 0x3) == 2)				\
@@ -90,9 +91,7 @@ do {								\
 		set_thread_flag(TIF_32BIT);			\
 	else							\
 		clear_thread_flag(TIF_32BIT);			\
-	if (personality(current->personality) != PER_LINUX32)	\
-		set_personality(PER_LINUX |			\
-			(current->personality & (~PER_MASK)));	\
+	set_personality(ELF_PERSONALITY(ex, current->personality)); \
 } while (0)
 /*
  * An executable for which elf_read_implies_exec() returns TRUE will

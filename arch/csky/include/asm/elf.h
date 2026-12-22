@@ -81,7 +81,7 @@ extern int dump_task_regs(struct task_struct *tsk, elf_gregset_t *elf_regs);
  * at uname or /proc/cpuinfo.
  */
 #define ELF_PLATFORM		(NULL)
-#define SET_PERSONALITY(ex)	set_personality(PER_LINUX)
+#define ELF_PERSONALITY(ex, pers)	PER_LINUX
 
 #define ARCH_HAS_SETUP_ADDITIONAL_PAGES 1
 struct linux_binprm;

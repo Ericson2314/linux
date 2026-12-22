@@ -2,6 +2,7 @@
 #ifndef _LINUX_ELF_H
 #define _LINUX_ELF_H
 
+#include <linux/personality.h>
 #include <linux/types.h>
 #include <asm/elf.h>
 #include <uapi/linux/elf.h>
@@ -12,9 +13,19 @@
      Override in asm/elf.h as needed.  */
 # define elf_read_implies_exec(ex, have_pt_gnu_stack)	0
 #endif
+
+/*
+ * The personality that a task whose personality is @pers has once it runs the
+ * program with the ELF header @ex. This only computes it: SET_PERSONALITY()
+ * makes it that of current, with whatever else the ABI needs.
+ */
+#ifndef ELF_PERSONALITY
+#define ELF_PERSONALITY(ex, pers)	per_linux(pers)
+#endif
+
 #ifndef SET_PERSONALITY
 #define TASK_SET_PERSONALITY(tsk, ex) \
-	((tsk)->personality = PER_LINUX | ((tsk)->personality & ~PER_MASK))
+	((tsk)->personality = ELF_PERSONALITY(ex, (tsk)->personality))
 #define SET_PERSONALITY(ex) \
 	TASK_SET_PERSONALITY(current, ex)
 #endif

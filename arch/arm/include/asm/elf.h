@@ -136,8 +136,14 @@ extern int arm_elf_read_implies_exec(int);
 		(_r)->ARM_r9 = dynamic_addr; \
 	} while(0)
 
-extern void elf_set_personality(const struct elf32_hdr *);
-#define SET_PERSONALITY(ex)	elf_set_personality(&(ex))
+extern unsigned int arm_elf_personality(const struct elf32_hdr *,
+					unsigned int personality);
+#define ELF_PERSONALITY(ex, pers)	arm_elf_personality(&(ex), pers)
+
+struct task_struct;
+extern void elf_set_personality(struct task_struct *, const struct elf32_hdr *);
+#define TASK_SET_PERSONALITY(tsk, ex)	elf_set_personality(tsk, &(ex))
+#define SET_PERSONALITY(ex)		TASK_SET_PERSONALITY(current, ex)
 
 #ifdef CONFIG_MMU
 #ifdef CONFIG_VDSO

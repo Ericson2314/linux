@@ -90,7 +90,7 @@ static int fill_execfd_auxv(struct linux_binprm *bprm, struct mm_struct *mm)
 
 /* Only used where CONFIG_ARCH_HAS_STAGED_EXEC, which defines it. */
 #ifndef STAGE_PERSONALITY
-#define STAGE_PERSONALITY(mm, ex, personality) (personality)
+#define STAGE_PERSONALITY(mm, ex, personality) ELF_PERSONALITY(ex, personality)
 #endif
 
 /* For architectures whose STACK_TOP and ELF_ET_DYN_BASE only follow current. */

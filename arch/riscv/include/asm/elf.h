@@ -135,11 +135,10 @@ do {							\
 
 #ifdef CONFIG_COMPAT
 
+#define ELF_PERSONALITY(ex, pers)	per_linux_or_linux32(pers)
 #define SET_PERSONALITY(ex)					\
 do {	set_compat_task((ex).e_ident[EI_CLASS] == ELFCLASS32);	\
-	if (personality(current->personality) != PER_LINUX32)	\
-		set_personality(PER_LINUX |			\
-			(current->personality & (~PER_MASK)));	\
+	set_personality(ELF_PERSONALITY(ex, current->personality)); \
 } while (0)
 
 #define COMPAT_ELF_ET_DYN_BASE		((TASK_SIZE_32 / 3) * 2)

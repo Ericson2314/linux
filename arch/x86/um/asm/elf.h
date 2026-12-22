@@ -186,6 +186,6 @@ extern long elf_aux_hwcap;
 extern char *elf_aux_platform;
 #define ELF_PLATFORM (elf_aux_platform ?: ELF_PLATFORM_FALLBACK)
 
-#define SET_PERSONALITY(ex) do {} while(0)
+#define ELF_PERSONALITY(ex, pers)	(pers)
 
 #endif

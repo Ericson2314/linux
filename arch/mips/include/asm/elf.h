@@ -328,6 +328,9 @@ extern struct mips_abi mips_abi_n32;
 
 #ifdef CONFIG_32BIT
 
+#define ELF_PERSONALITY(ex, pers)					\
+	(personality(pers) == PER_LINUX ? (pers) : PER_LINUX)
+
 #define SET_PERSONALITY2(ex, state)					\
 do {									\
 	clear_thread_flag(TIF_HYBRID_FPREGS);				\
@@ -338,8 +341,7 @@ do {									\
 	mips_set_personality_fp(state);					\
 	mips_set_personality_nan(state);				\
 									\
-	if (personality(current->personality) != PER_LINUX)		\
-		set_personality(PER_LINUX);				\
+	set_personality(ELF_PERSONALITY(ex, current->personality));	\
 } while (0)
 
 #endif /* CONFIG_32BIT */
@@ -388,15 +390,17 @@ do {									\
 #define __SET_PERSONALITY32(ex, state) do { } while (0)
 #endif
 
+#define ELF_PERSONALITY(ex, pers)					\
+	(personality(pers) == PER_LINUX32 ||				\
+	 personality(pers) == PER_LINUX ?				\
+	 (pers) & ~READ_IMPLIES_EXEC : PER_LINUX)
+
 #define SET_PERSONALITY2(ex, state)					\
 do {									\
-	unsigned int p;							\
-									\
 	clear_thread_flag(TIF_32BIT_REGS);				\
 	clear_thread_flag(TIF_32BIT_FPREGS);				\
 	clear_thread_flag(TIF_HYBRID_FPREGS);				\
 	clear_thread_flag(TIF_32BIT_ADDR);				\
-	current->personality &= ~READ_IMPLIES_EXEC;			\
 									\
 	if ((ex).e_ident[EI_CLASS] == ELFCLASS32)			\
 		__SET_PERSONALITY32(ex, state);				\
@@ -405,9 +409,7 @@ do {									\
 									\
 	mips_set_personality_nan(state);				\
 									\
-	p = personality(current->personality);				\
-	if (p != PER_LINUX32 && p != PER_LINUX)				\
-		set_personality(PER_LINUX);				\
+	set_personality(ELF_PERSONALITY(ex, current->personality));	\
 } while (0)
 
 #endif /* CONFIG_64BIT */

@@ -40,16 +40,16 @@ int elf_check_arch(const struct elf32_hdr *x)
 }
 EXPORT_SYMBOL(elf_check_arch);
 
-void elf_set_personality(const struct elf32_hdr *x)
+unsigned int arm_elf_personality(const struct elf32_hdr *x,
+				 unsigned int personality)
 {
 	unsigned int eflags = x->e_flags;
-	unsigned int personality = current->personality & ~PER_MASK;
 
 	/*
 	 * We only support Linux ELF executables, so always set the
 	 * personality to LINUX.
 	 */
-	personality |= PER_LINUX;
+	personality = per_linux(personality);
 
 	/*
 	 * APCS-26 is only valid for OABI executables
@@ -60,7 +60,15 @@ void elf_set_personality(const struct elf32_hdr *x)
 	else
 		personality |= ADDR_LIMIT_32BIT;
 
-	set_personality(personality);
+	return personality;
+}
+EXPORT_SYMBOL(arm_elf_personality);
+
+void elf_set_personality(struct task_struct *tsk, const struct elf32_hdr *x)
+{
+	unsigned int eflags = x->e_flags;
+
+	tsk->personality = arm_elf_personality(x, tsk->personality);
 
 	/*
 	 * Since the FPA coprocessor uses CP1 and CP2, and iWMMXt uses CP0
@@ -70,9 +78,9 @@ void elf_set_personality(const struct elf32_hdr *x)
 	 */
 	if (elf_hwcap & HWCAP_IWMMXT &&
 	    eflags & (EF_ARM_EABI_MASK | EF_ARM_SOFT_FLOAT)) {
-		set_thread_flag(TIF_USING_IWMMXT);
+		set_tsk_thread_flag(tsk, TIF_USING_IWMMXT);
 	} else {
-		clear_thread_flag(TIF_USING_IWMMXT);
+		clear_tsk_thread_flag(tsk, TIF_USING_IWMMXT);
 	}
 }
 EXPORT_SYMBOL(elf_set_personality);
@@ -118,7 +126,7 @@ void elf_fdpic_arch_lay_out_mm(struct elf_fdpic_params *exec_params,
 			       unsigned long *start_stack,
 			       unsigned long *start_brk)
 {
-	elf_set_personality(&exec_params->hdr);
+	elf_set_personality(current, &exec_params->hdr);
 
 	exec_params->load_addr = 0x8000;
 	interp_params->load_addr = ELF_ET_DYN_BASE;

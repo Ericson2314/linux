@@ -215,12 +215,6 @@ extern unsigned long elf_hwcap;
 extern char elf_platform[];
 #define ELF_PLATFORM (elf_platform)
 
-#define SET_PERSONALITY(ex) \
-do {								\
-	set_personality(PER_LINUX |				\
-		(current->personality & (~PER_MASK)));		\
-} while (0)
-
 /*
  * Cache aliasing on the latest machines calls for a mapping granularity
  * of 512KB for the anonymous mapping base. Use a 512KB alignment and a

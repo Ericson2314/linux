@@ -201,15 +201,14 @@ extern unsigned long sparc64_elf_hwcap;
 
 #define ELF_PLATFORM	(NULL)
 
+#define ELF_PERSONALITY(ex, pers)	per_linux_or_linux32(pers)
 #define SET_PERSONALITY(ex)				\
 do {	if ((ex).e_ident[EI_CLASS] == ELFCLASS32)	\
 		set_thread_flag(TIF_32BIT);		\
 	else						\
 		clear_thread_flag(TIF_32BIT);		\
 	/* flush_thread will update pgd cache */	\
-	if (personality(current->personality) != PER_LINUX32)	\
-		set_personality(PER_LINUX |		\
-			(current->personality & (~PER_MASK)));	\
+	set_personality(ELF_PERSONALITY(ex, current->personality)); \
 } while (0)
 
 extern unsigned int vdso_enabled;

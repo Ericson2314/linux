@@ -150,10 +150,11 @@ typedef struct user_fpsimd_state elf_fpregset_t;
  */
 #define ELF_PLAT_INIT(_r, load_addr)	(_r)->regs[0] = 0
 
+#define ELF_PERSONALITY(ex, pers)	((pers) & ~READ_IMPLIES_EXEC)
 #define SET_PERSONALITY(ex)						\
 ({									\
 	clear_thread_flag(TIF_32BIT);					\
-	current->personality &= ~READ_IMPLIES_EXEC;			\
+	set_personality(ELF_PERSONALITY(ex, current->personality));	\
 })
 
 /* update AT_VECTOR_SIZE_ARCH if the number of NEW_AUX_ENT entries changes */
@@ -210,6 +211,7 @@ int compat_elf_check_arch(const struct elf32_hdr *);
  * READ_IMPLIES_EXEC across an execve() since this is the behaviour on
  * arch/arm/.
  */
+#define COMPAT_ELF_PERSONALITY(ex, pers)	(pers)
 #define COMPAT_SET_PERSONALITY(ex)					\
 ({									\
 	set_thread_flag(TIF_32BIT);					\

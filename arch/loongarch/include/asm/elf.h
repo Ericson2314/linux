@@ -268,30 +268,30 @@ void loongarch_dump_regs64(u64 *uregs, const struct pt_regs *regs);
 
 #ifdef CONFIG_32BIT
 
+#define ELF_PERSONALITY(ex, pers)					\
+	(personality(pers) == PER_LINUX ? (pers) : PER_LINUX)
+
 #define SET_PERSONALITY2(ex, state)					\
 do {									\
 	current->thread.vdso = &vdso_info;				\
-									\
-	if (personality(current->personality) != PER_LINUX)		\
-		set_personality(PER_LINUX);				\
+	set_personality(ELF_PERSONALITY(ex, current->personality));	\
 } while (0)
 
 #endif /* CONFIG_32BIT */
 
 #ifdef CONFIG_64BIT
 
+#define ELF_PERSONALITY(ex, pers)					\
+	(personality(pers) == PER_LINUX32 ||				\
+	 personality(pers) == PER_LINUX ? (pers) : PER_LINUX)
+
 #define SET_PERSONALITY2(ex, state)					\
 do {									\
-	unsigned int p;							\
-									\
 	clear_thread_flag(TIF_32BIT_REGS);				\
 	clear_thread_flag(TIF_32BIT_ADDR);				\
 									\
 	current->thread.vdso = &vdso_info;				\
-									\
-	p = personality(current->personality);				\
-	if (p != PER_LINUX32 && p != PER_LINUX)				\
-		set_personality(PER_LINUX);				\
+	set_personality(ELF_PERSONALITY(ex, current->personality));	\
 } while (0)
 
 #endif /* CONFIG_64BIT */

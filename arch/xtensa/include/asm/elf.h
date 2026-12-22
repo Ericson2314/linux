@@ -190,7 +190,7 @@ typedef struct {
 #endif
 } elf_xtregs_t;
 
-#define SET_PERSONALITY(ex) \
-	set_personality(PER_LINUX_32BIT | (current->personality & (~PER_MASK)))
+#define ELF_PERSONALITY(ex, pers) \
+	(PER_LINUX_32BIT | ((pers) & ~PER_MASK))
 
 #endif	/* _XTENSA_ELF_H */
