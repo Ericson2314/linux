@@ -75,12 +75,11 @@ Nix: the Linux embryo work is branch `linux-embryo`
   it needs a mount namespace), unprivileged Nix (cannot build the tree),
   builtin builders, and kernels without embryos.
 - In no mount namespace, `/proc/self/mounts` is empty and the builder
-  cannot create user namespaces. That stays the default (John,
-  2026-12-22); derivations that need more opt in with the
+  cannot create user namespaces. That stays the default; derivations that need more opt in with the
   `mount-namespace` system feature. Their tree becomes a mount namespace
   (`OPEN_TREE_NAMESPACE`) that the embryo joins (`PIDFD_NS_FD`).
-- Unprivileged Nix: the caller has to build the tree here too, without a
-  helper process (John, 2026-12-22). That is phase 3.
+- Nix without root sets sandboxes up from the outside in the same way, with
+  what phase 3 adds. There is no helper process.
 - Remaining forks have no exec: builtin builders, `killUser()`, and the
   namespace support probe.
 
@@ -117,7 +116,7 @@ Where it stands (2026-12-22):
   that with the caller's privileges, as writing to `/proc/<pid>/uid_map`,
   and `SET_CGROUP` is `CLONE_INTO_CGROUP`.
 - `SET_NS` can also have it join an existing namespace, by fd.
-- Next: phase 3 (for unprivileged Nix), `DUP`, then the man page.
+- Next: `DUP`, then the man page.
 
 One exec order everywhere (decided 2026-12-22, no opt-in and no second path
 left for later), for `execve()` and embryos alike. All done:
@@ -310,32 +309,42 @@ Mapping from FreeBSD, to check against Li Chen's actual API:
 
 ## Phase 3: detached mount trees without root
 
-Not started.
-Goal (John, 2026-12-22): making and changing a mount tree that is attached
-nowhere should not take root. Today `open_tree(OPEN_TREE_CLONE)`,
-`fsmount()` and `move_mount()` all ask for `may_mount()`, `CAP_SYS_ADMIN`
-over the mount namespace the caller is in, whatever they act on.
+Written, being tested.
+Goal: making and changing a mount tree that is attached nowhere should not
+take root. `open_tree(OPEN_TREE_CLONE)`, `fsmount()` and `move_mount()` all
+ask for `CAP_SYS_ADMIN` over the mount namespace the caller is in, whatever
+they act on.
 
-What the checks protect, from the history of `fs/namespace.c`, and what
-could do so for a detached tree:
+The rule: it takes privileges over the user namespace that owns the tree.
+The parent of a sandbox has these, because it created that user namespace.
+
+- `open_tree(..., OPEN_TREE_USERNS, userns_fd)` and
+  `fsopen(..., FSOPEN_USERNS, userns_fd)` name the owner.
+- `fsmount()`, `move_mount()` between detached trees, and `mount_setattr()`
+  on one go by the owner. Anything that involves an actual mount namespace
+  takes the same privileges as before.
+- `setns()` to a namespace that one owns works with no_new_privs instead of
+  `CAP_SYS_ADMIN` in one's own user namespace. Needed to set the hostname and
+  bring up loopback; the reason for the old rule is setuid programs
+  (5e4a08476b50).
+
+What the old checks protect, from the history of `fs/namespace.c`, and what
+does so here:
 
 - Files covered by a mount must not be revealed (0febe278ec45,
-  5ff9d8a65ce8): copy like `OPEN_TREE_NAMESPACE` does for a caller without
-  privileges over the source: recursively, unbindable mounts included, all
-  of it locked; refuse a non-recursive copy with something mounted below.
-- Mounts must not propagate to others (7a472ef4be83): copy as slaves, or
-  private.
+  5ff9d8a65ce8): the copy is like that of `unshare()`: nothing left out,
+  everything locked. A new proc or sysfs takes all mounts on top of the
+  caller's into account, not just locked ones: container runtimes that don't
+  use user namespaces mask parts of /proc without locking anything.
+- Mounts must not propagate to others (7a472ef4be83): the copy is a slave.
 - The number of mounts is limited per mount namespace (d29216842a85):
-  charge detached trees to the user, with a ucount.
-- A setuid program must not run in a tree that someone else arranged: only
-  use the tree as the root of a process with no_new_privs, or whose
-  setuid ids are its own (its own user namespace), as `fchroot()` has it.
-- Which filesystems may be mounted by whom (`mount_capable()`,
-  `mount_too_revealing()`) stays as it is. But a new tmpfs or devpts has to
-  belong to the user namespace of the process that it is for, which the
-  caller is not in: `fsopen()` needs a way to say so.
+  detached trees already count as mount namespaces of the user, and each is
+  limited in size.
+- A setuid program must not run in a tree that someone else arranged: a tree
+  can only be the root of a process with no_new_privs, or with privileges in
+  its own user namespace, as `fchroot()` has it.
 
-The earlier idea, which this would make unnecessary for Nix:
+The earlier idea, which this makes unnecessary for Nix:
 
 The one right needed now: holding a suitable fd to a mount namespace grants
 admin over it, i.e. permission to mount, unmount and change attributes in it,
