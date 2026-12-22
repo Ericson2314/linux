@@ -64,12 +64,21 @@ Nix: the Linux embryo work is branch `linux-embryo`
   the builder through raw syscalls and falls back to the old code on
   kernels without it.
 - `spawnProgram()` and unsandboxed builders use it.
-- Sandboxed builders without a user namespace, cgroups, uid ranges or
-  recursive Nix are set up entirely by the parent: the mount tree is
-  built as a detached tree (with `/proc` via `pidns=`), hostname and
-  loopback are set by a thread that enters the new namespaces, and the
-  builder is rooted in the tree, in no mount namespace.
-  The old fork path remains for the rest.
+- Sandboxed builders, also with a user namespace, cgroups or recursive
+  Nix, are set up entirely by the parent, without the
+  `userNamespaceSync` pipe or `\1`/`\2` messages: the mount tree is built
+  as a detached tree (with `/proc` via `pidns=`), hostname and loopback
+  are set by a thread that enters the new namespaces, and the builder is
+  rooted in the tree, in no mount namespace. A path added by recursive Nix
+  is mounted into the tree directly.
+- The old fork path remains for uid ranges (the builder mounts things, so
+  it needs a mount namespace), unprivileged Nix (cannot build the tree),
+  builtin builders, and kernels without embryos.
+- Open question for John: in no mount namespace, `/proc/self/mounts` is
+  empty and the builder cannot create user namespaces, which breaks builds
+  that sandbox something themselves. The alternative is to turn the tree
+  into a mount namespace (`OPEN_TREE_NAMESPACE`) and have the embryo join
+  it, which needs `SET_NS` to take an existing namespace.
 - Remaining forks have no exec: builtin builders, `killUser()`, and the
   namespace support probe.
 
@@ -102,7 +111,11 @@ Where it stands (2026-12-22):
 - Tests: the VM groups, and again on a KASAN + lockdep + kmemleak kernel.
 - `LOAD {dirfd, flags, path}`, `SET_ARGS {argv, envp}` and `START` are
   separate calls, in that order. Loading again replaces the program.
-- Next: `SET_ID_MAP`, `SET_CGROUP`, `DUP`, then the man page.
+- `SET_NS` can give it a new user namespace, `SET_ID_MAP` sets the maps of
+  that with the caller's privileges, as writing to `/proc/<pid>/uid_map`,
+  and `SET_CGROUP` is `CLONE_INTO_CGROUP`.
+- Next: `DUP`, then the man page. Open: whether embryos can join an
+  existing mount namespace (see phase 2, Nix).
 
 One exec order everywhere (decided 2026-12-22, no opt-in and no second path
 left for later), for `execve()` and embryos alike. All done:
@@ -167,13 +180,6 @@ Features still to do:
   asked, and starts. Unlike Li Chen's rejected v1 templates, it is fork of a real
   embryo, not a new template object.
 - Later, the userspace-loading primitives.
-- `SET_ID_MAP` (new user namespaces and their maps, also covering
-  `uid-range`) and `SET_CGROUP` (as `CLONE_INTO_CGROUP`), so every Nix
-  sandbox is set up by the parent and the embryo is then only started:
-  Nix drops the `userNamespaceSync` pipe and the `\1`/`\2` setup messages
-  (`processSandboxSetupMessages()`); recursive-nix just mounts the daemon
-  socket into the detached tree. The fork path stays only as the
-  fallback for kernels without embryos.
 - Once pushed and tested: a man-pages branch in `~/src/linux-man-pages`
   documenting `pidfd_open(PIDFD_EMPTY)` and `pidfd_config()`, like
   `setns-null-ns`; John reviews those.
