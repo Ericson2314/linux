@@ -277,7 +277,7 @@ static bool slice_scan_available(unsigned long addr,
 	}
 }
 
-static unsigned long slice_find_area_bottomup(struct mm_struct *mm,
+static unsigned long slice_find_area_bottomup(struct mm_struct *mm, struct task_struct *tsk,
 					      unsigned long addr, unsigned long len,
 					      const struct slice_mask *available,
 					      int psize, unsigned long high_limit)
@@ -311,7 +311,7 @@ static unsigned long slice_find_area_bottomup(struct mm_struct *mm,
 		}
 		info.high_limit = addr;
 
-		found = vm_unmapped_area(current->mm, &info);
+		found = vm_unmapped_area(mm, &info);
 		if (!(found & ~PAGE_MASK))
 			return found;
 	}
@@ -319,7 +319,7 @@ static unsigned long slice_find_area_bottomup(struct mm_struct *mm,
 	return -ENOMEM;
 }
 
-static unsigned long slice_find_area_topdown(struct mm_struct *mm,
+static unsigned long slice_find_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 					     unsigned long addr, unsigned long len,
 					     const struct slice_mask *available,
 					     int psize, unsigned long high_limit)
@@ -339,8 +339,9 @@ static unsigned long slice_find_area_topdown(struct mm_struct *mm,
 	 * Only for that request for which high_limit is above
 	 * DEFAULT_MAP_WINDOW we should apply this.
 	 */
-	if (high_limit > DEFAULT_MAP_WINDOW)
-		addr += mm_ctx_slb_addr_limit(&mm->context) - DEFAULT_MAP_WINDOW;
+	if (high_limit > DEFAULT_MAP_WINDOW_MM(mm, tsk))
+		addr += mm_ctx_slb_addr_limit(&mm->context) -
+			DEFAULT_MAP_WINDOW_MM(mm, tsk);
 
 	while (addr > min_addr) {
 		info.high_limit = addr;
@@ -362,7 +363,7 @@ static unsigned long slice_find_area_topdown(struct mm_struct *mm,
 		}
 		info.low_limit = addr;
 
-		found = vm_unmapped_area(current->mm, &info);
+		found = vm_unmapped_area(mm, &info);
 		if (!(found & ~PAGE_MASK))
 			return found;
 	}
@@ -373,18 +374,20 @@ static unsigned long slice_find_area_topdown(struct mm_struct *mm,
 	 * can happen with large stack limits and large mmap()
 	 * allocations.
 	 */
-	return slice_find_area_bottomup(mm, TASK_UNMAPPED_BASE, len, available, psize, high_limit);
+	return slice_find_area_bottomup(mm, tsk, TASK_UNMAPPED_BASE_MM(mm, tsk), len,
+					available, psize, high_limit);
 }
 
 
-static unsigned long slice_find_area(struct mm_struct *mm, unsigned long len,
+static unsigned long slice_find_area(struct mm_struct *mm, struct task_struct *tsk,
+				     unsigned long len,
 				     const struct slice_mask *mask, int psize,
 				     int topdown, unsigned long high_limit)
 {
 	if (topdown)
-		return slice_find_area_topdown(mm, mm->mmap_base, len, mask, psize, high_limit);
+		return slice_find_area_topdown(mm, tsk, mm->mmap_base, len, mask, psize, high_limit);
 	else
-		return slice_find_area_bottomup(mm, mm->mmap_base, len, mask, psize, high_limit);
+		return slice_find_area_bottomup(mm, tsk, mm->mmap_base, len, mask, psize, high_limit);
 }
 
 static inline void slice_copy_mask(struct slice_mask *dst,
@@ -422,7 +425,8 @@ static inline void slice_andnot_mask(struct slice_mask *dst,
 #define MMU_PAGE_BASE	MMU_PAGE_4K
 #endif
 
-unsigned long slice_get_unmapped_area(unsigned long addr, unsigned long len,
+unsigned long slice_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
+				      unsigned long addr, unsigned long len,
 				      unsigned long flags, unsigned int psize,
 				      int topdown)
 {
@@ -433,13 +437,12 @@ unsigned long slice_get_unmapped_area(unsigned long addr, unsigned long len,
 	int fixed = (flags & MAP_FIXED);
 	int pshift = max_t(int, mmu_psize_defs[psize].shift, PAGE_SHIFT);
 	unsigned long page_size = 1UL << pshift;
-	struct mm_struct *mm = current->mm;
 	unsigned long newaddr;
 	unsigned long high_limit;
 
-	high_limit = DEFAULT_MAP_WINDOW;
+	high_limit = DEFAULT_MAP_WINDOW_MM(mm, tsk);
 	if (addr >= high_limit || (fixed && (addr + len > high_limit)))
-		high_limit = TASK_SIZE;
+		high_limit = mm_task_size(mm, tsk);
 
 	if (len > high_limit)
 		return -ENOMEM;
@@ -539,7 +542,7 @@ unsigned long slice_get_unmapped_area(unsigned long addr, unsigned long len,
 		/* Now let's see if we can find something in the existing
 		 * slices for that size
 		 */
-		newaddr = slice_find_area(mm, len, &good_mask,
+		newaddr = slice_find_area(mm, tsk, len, &good_mask,
 					  psize, topdown, high_limit);
 		if (newaddr != -ENOMEM) {
 			/* Found within the good mask, we don't have to setup,
@@ -575,7 +578,7 @@ unsigned long slice_get_unmapped_area(unsigned long addr, unsigned long len,
 	 * anywhere in the good area.
 	 */
 	if (addr) {
-		newaddr = slice_find_area(mm, len, &good_mask,
+		newaddr = slice_find_area(mm, tsk, len, &good_mask,
 					  psize, topdown, high_limit);
 		if (newaddr != -ENOMEM) {
 			slice_dbg(" found area at 0x%lx\n", newaddr);
@@ -586,14 +589,14 @@ unsigned long slice_get_unmapped_area(unsigned long addr, unsigned long len,
 	/* Now let's see if we can find something in the existing slices
 	 * for that size plus free slices
 	 */
-	newaddr = slice_find_area(mm, len, &potential_mask,
+	newaddr = slice_find_area(mm, tsk, len, &potential_mask,
 				  psize, topdown, high_limit);
 
 	if (IS_ENABLED(CONFIG_PPC_64K_PAGES) && newaddr == -ENOMEM &&
 	    psize == MMU_PAGE_64K) {
 		/* retry the search with 4k-page slices included */
 		slice_or_mask(&potential_mask, &potential_mask, compat_maskp);
-		newaddr = slice_find_area(mm, len, &potential_mask,
+		newaddr = slice_find_area(mm, tsk, len, &potential_mask,
 					  psize, topdown, high_limit);
 	}
 
@@ -668,7 +671,7 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *t
 	else
 		psize = mm_ctx_user_psize(&mm->context);
 
-	return slice_get_unmapped_area(addr, len, flags, psize, 0);
+	return slice_get_unmapped_area(mm, tsk, addr, len, flags, psize, 0);
 }
 
 unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
@@ -690,7 +693,7 @@ unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_s
 	else
 		psize = mm_ctx_user_psize(&mm->context);
 
-	return slice_get_unmapped_area(addr0, len, flags, psize, 1);
+	return slice_get_unmapped_area(mm, tsk, addr0, len, flags, psize, 1);
 }
 
 unsigned int notrace get_slice_psize(struct mm_struct *mm, unsigned long addr)

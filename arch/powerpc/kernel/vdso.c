@@ -104,7 +104,7 @@ static int __arch_setup_additional_pages(struct linux_binprm *bprm,
 	unsigned long vvar_size = VDSO_NR_PAGES * PAGE_SIZE;
 	struct vm_area_struct *vma;
 
-	if (is_32bit_task()) {
+	if (IS_ENABLED(CONFIG_PPC32) || mm_is_compat(mm, bprm->task)) {
 		vdso_spec = &vdso32_spec;
 		vdso_size = &vdso32_end - &vdso32_start;
 	} else {

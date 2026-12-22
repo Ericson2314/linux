@@ -85,7 +85,7 @@ extern u64 ppc64_pft_size;
 #endif /* __ASSEMBLER__ */
 
 #define VMA_DATA_DEFAULT_FLAGS(mm, tsk) \
-	(is_32bit_task() ? \
+	(mm_is_compat(mm, tsk) ? \
 	 VMA_DATA_DEFAULT_FLAGS32(mm, tsk) : VMA_DATA_DEFAULT_FLAGS64)
 
 /*
@@ -98,7 +98,7 @@ extern u64 ppc64_pft_size;
 #define VMA_STACK_DEFAULT_FLAGS64	VMA_DATA_FLAGS_NON_EXEC
 
 #define VMA_STACK_DEFAULT_FLAGS(mm, tsk) \
-	(is_32bit_task() ? \
+	(mm_is_compat(mm, tsk) ? \
 	 VMA_STACK_DEFAULT_FLAGS32(mm, tsk) : VMA_STACK_DEFAULT_FLAGS64)
 
 #include <asm-generic/getorder.h>

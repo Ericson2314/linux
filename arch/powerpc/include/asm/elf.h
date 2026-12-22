@@ -24,8 +24,10 @@
  * 64-bit, this is raised to 4GB to leave the entire 32-bit address
  * space open for things that want to use the area for 32-bit pointers.
  */
-#define ELF_ET_DYN_BASE		(is_32bit_task() ? 0x000400000UL : \
-						   0x100000000UL)
+#define ELF_ET_DYN_BASE_ABI(is32) ((is32) ? 0x000400000UL : 0x100000000UL)
+#define ELF_ET_DYN_BASE		ELF_ET_DYN_BASE_ABI(is_32bit_task())
+#define ELF_ET_DYN_BASE_MM(mm, tsk) \
+	ELF_ET_DYN_BASE_ABI(IS_ENABLED(CONFIG_PPC32) || mm_is_compat(mm, tsk))
 
 #define ELF_CORE_EFLAGS (is_elf2_task() ? 2 : 0)
 
@@ -100,7 +102,8 @@ do {								\
  * the 64bit ABI has never had these issues dont enable the workaround
  * even if we have an executable stack.
  */
-# define elf_read_implies_exec(ex, exec_stk) (is_32bit_task() ? \
+# define elf_read_implies_exec(ex, exec_stk) \
+	((ex).e_ident[EI_CLASS] == ELFCLASS32 ? \
 		(exec_stk == EXSTACK_DEFAULT) : 0)
 #else 
 # define elf_read_implies_exec(ex, exec_stk) (exec_stk == EXSTACK_DEFAULT)
@@ -119,9 +122,12 @@ extern int arch_setup_additional_pages(struct linux_binprm *bprm,
 #define VDSO_AUX_ENT(a,b) NEW_AUX_ENT(a,b)
 
 /* 1GB for 64bit, 8MB for 32bit */
-#define STACK_RND_MASK (is_32bit_task() ? \
+#define STACK_RND_MASK_ABI(is32) ((is32) ? \
 	(0x7ff >> (PAGE_SHIFT - 12)) : \
 	(0x3ffff >> (PAGE_SHIFT - 12)))
+#define STACK_RND_MASK STACK_RND_MASK_ABI(is_32bit_task())
+#define STACK_RND_MASK_MM(mm, tsk) \
+	STACK_RND_MASK_ABI(IS_ENABLED(CONFIG_PPC32) || mm_is_compat(mm, tsk))
 
 #ifdef CONFIG_PPC64
 

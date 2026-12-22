@@ -44,7 +44,9 @@
  */
 #define TASK_SIZE_USER32 (0x0000000100000000UL - (1 * PAGE_SIZE))
 
-#define TASK_SIZE (is_32bit_task() ? TASK_SIZE_USER32 : TASK_SIZE_USER64)
+#define TASK_SIZE_ABI(compat) ((compat) ? TASK_SIZE_USER32 : TASK_SIZE_USER64)
+#define TASK_SIZE TASK_SIZE_ABI(is_32bit_task())
+#define TASK_SIZE_OF(tsk) TASK_SIZE_ABI(is_tsk_32bit_task(tsk))
 
 #define TASK_UNMAPPED_BASE_USER32 (PAGE_ALIGN(TASK_SIZE_USER32 / 4))
 #define TASK_UNMAPPED_BASE_USER64 (PAGE_ALIGN(DEFAULT_MAP_WINDOW_USER64 / 4))
@@ -53,31 +55,42 @@
  * This decides where the kernel will search for a free chunk of vm space during
  * mmap's.
  */
-#define TASK_UNMAPPED_BASE	\
-	((is_32bit_task()) ? TASK_UNMAPPED_BASE_USER32 : TASK_UNMAPPED_BASE_USER64)
+#define TASK_UNMAPPED_BASE_ABI(compat) \
+	((compat) ? TASK_UNMAPPED_BASE_USER32 : TASK_UNMAPPED_BASE_USER64)
+#define TASK_UNMAPPED_BASE TASK_UNMAPPED_BASE_ABI(is_32bit_task())
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) \
+	TASK_UNMAPPED_BASE_ABI(mm_is_compat(mm, tsk))
 
 /*
  * Initial task size value for user applications. For book3s 64 we start
  * with 128TB and conditionally enable upto 512TB
  */
 #ifdef CONFIG_PPC_BOOK3S_64
-#define DEFAULT_MAP_WINDOW	\
-	((is_32bit_task()) ? TASK_SIZE_USER32 : DEFAULT_MAP_WINDOW_USER64)
+#define DEFAULT_MAP_WINDOW_ABI(compat) \
+	((compat) ? TASK_SIZE_USER32 : DEFAULT_MAP_WINDOW_USER64)
 #else
-#define DEFAULT_MAP_WINDOW	TASK_SIZE
+#define DEFAULT_MAP_WINDOW_ABI(compat) TASK_SIZE_ABI(compat)
 #endif
+#define DEFAULT_MAP_WINDOW DEFAULT_MAP_WINDOW_ABI(is_32bit_task())
+#define DEFAULT_MAP_WINDOW_MM(mm, tsk) \
+	DEFAULT_MAP_WINDOW_ABI(mm_is_compat(mm, tsk))
 
 #define STACK_TOP_USER64 DEFAULT_MAP_WINDOW_USER64
 #define STACK_TOP_USER32 TASK_SIZE_USER32
 #define STACK_TOP_MAX TASK_SIZE_USER64
-#define STACK_TOP (is_32bit_task() ? STACK_TOP_USER32 : STACK_TOP_USER64)
+#define STACK_TOP_ABI(compat) ((compat) ? STACK_TOP_USER32 : STACK_TOP_USER64)
+#define STACK_TOP STACK_TOP_ABI(is_32bit_task())
+#define STACK_TOP_MM(mm, tsk) STACK_TOP_ABI(mm_is_compat(mm, tsk))
 
 #define arch_get_mmap_base(mm, tsk, addr, base) \
-	(((addr) > DEFAULT_MAP_WINDOW) ? (base) + TASK_SIZE - DEFAULT_MAP_WINDOW : (base))
+	(((addr) > DEFAULT_MAP_WINDOW_MM(mm, tsk)) ? \
+	 (base) + mm_task_size(mm, tsk) - DEFAULT_MAP_WINDOW_MM(mm, tsk) : \
+	 (base))
 
 #define arch_get_mmap_end(mm, tsk, addr, len, flags) \
-	(((addr) > DEFAULT_MAP_WINDOW) || \
-	 (((flags) & MAP_FIXED) && ((addr) + (len) > DEFAULT_MAP_WINDOW)) ? TASK_SIZE : \
-									    DEFAULT_MAP_WINDOW)
+	(((addr) > DEFAULT_MAP_WINDOW_MM(mm, tsk)) || \
+	 (((flags) & MAP_FIXED) && \
+	  ((addr) + (len) > DEFAULT_MAP_WINDOW_MM(mm, tsk))) ? \
+	 mm_task_size(mm, tsk) : DEFAULT_MAP_WINDOW_MM(mm, tsk))
 
 #endif /* _ASM_POWERPC_TASK_SIZE_64_H */
