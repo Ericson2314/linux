@@ -18,6 +18,7 @@ null-argv
 /load_elf_phdrs
 /exec_load_error
 /exec_perf_mmap
+/exec_stack_perms
 /recursion-depth
 /set-exec
 xxxxxxxx*
