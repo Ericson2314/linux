@@ -236,7 +236,7 @@ create_elf_tables(struct linux_binprm *bprm, struct mm_struct *mm,
 	 * thing we can do is to shuffle the initial stack for them.
 	 */
 
-	p = arch_align_stack_mm(mm, current, p);
+	p = arch_align_stack_mm(mm, bprm->task, p);
 
 	/*
 	 * If this architecture has a platform capability string, copy it
@@ -973,7 +973,7 @@ static int load_elf_binary(struct linux_binprm *bprm)
 	struct elfhdr *elf_ex = (struct elfhdr *)bprm->buf;
 	struct elfhdr *interp_elf_ex = NULL;
 	struct arch_elf_state arch_state = INIT_ARCH_ELF_STATE;
-	struct task_struct *tsk = current;
+	struct task_struct *tsk = bprm->task;
 	struct mm_struct *mm;
 	struct elf_loaded loaded;
 	const struct cred *old_cred = NULL;

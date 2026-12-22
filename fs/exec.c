@@ -269,9 +269,9 @@ static int bprm_mm_init(struct linux_binprm *bprm)
 	bprm->user_ns = get_user_ns(current_user_ns());
 
 	/* Save current stack limit for all calculations made during exec. */
-	task_lock(current->group_leader);
-	bprm->rlim_stack = current->signal->rlim[RLIMIT_STACK];
-	task_unlock(current->group_leader);
+	task_lock(bprm->task->group_leader);
+	bprm->rlim_stack = bprm->task->signal->rlim[RLIMIT_STACK];
+	task_unlock(bprm->task->group_leader);
 
 #ifndef CONFIG_MMU
 	bprm->p = PAGE_SIZE * MAX_ARG_PAGES - sizeof(void *);
@@ -637,7 +637,7 @@ int setup_arg_pages(struct linux_binprm *bprm,
 	mm->arg_start = bprm->p - stack_shift;
 	bprm->p = vma->vm_end - stack_shift;
 #else
-	stack_top = arch_align_stack_mm(mm, current, stack_top);
+	stack_top = arch_align_stack_mm(mm, bprm->task, stack_top);
 	stack_top = PAGE_ALIGN(stack_top);
 
 	if (unlikely(stack_top < mmap_min_addr) ||
@@ -655,7 +655,7 @@ int setup_arg_pages(struct linux_binprm *bprm,
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
 
-	vm_flags = VM_STACK_FLAGS(mm, current);
+	vm_flags = VM_STACK_FLAGS(mm, bprm->task);
 
 	/*
 	 * Adjust stack execute permissions; explicitly enable for
@@ -1669,6 +1669,7 @@ static struct linux_binprm *alloc_bprm(int fd, struct filename *filename, int fl
 		return ERR_PTR(-ENOMEM);
 	}
 
+	bprm->task = current;
 	bprm->file = file;
 
 	if (fd == AT_FDCWD || filename->name[0] == '/') {
@@ -1746,7 +1747,7 @@ EXPORT_SYMBOL(bprm_change_interp);
  */
 static void check_unsafe_exec(struct linux_binprm *bprm)
 {
-	struct task_struct *p = current, *t;
+	struct task_struct *p = bprm->task, *t;
 	unsigned n_fs;
 
 	if (p->ptrace)
@@ -1756,7 +1757,7 @@ static void check_unsafe_exec(struct linux_binprm *bprm)
 	 * This isn't strictly necessary, but it makes it harder for LSMs to
 	 * mess up.
 	 */
-	if (task_no_new_privs(current))
+	if (task_no_new_privs(p))
 		bprm->unsafe |= LSM_UNSAFE_NO_NEW_PRIVS;
 
 	/*
@@ -1799,7 +1800,7 @@ static void bprm_fill_uid(struct linux_binprm *bprm, struct file *file)
 	if (!mnt_may_suid(file->f_path.mnt))
 		return;
 
-	if (task_no_new_privs(current))
+	if (task_no_new_privs(bprm->task))
 		return;
 
 	mode = READ_ONCE(inode->i_mode);

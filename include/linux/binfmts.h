@@ -26,6 +26,8 @@ struct binfmt_misc_bpf {
  * This structure is used to hold the arguments that are used when loading binaries.
  */
 struct linux_binprm {
+	/* The task that will run the program; so far always current. */
+	struct task_struct *task;
 #ifdef CONFIG_MMU
 	struct vm_area_struct *vma;
 	unsigned long vma_pages;
