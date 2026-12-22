@@ -162,6 +162,7 @@ struct pidfd_info {
 #define PIDFD_CONFIG_START	12 /* no argument; returns the pid */
 #define PIDFD_CONFIG_SET_ARGS	13 /* struct pidfd_config_args */
 #define PIDFD_CONFIG_SET_ID_MAP	14 /* struct pidfd_config_id_map */
+#define PIDFD_CONFIG_SET_CGROUP	15 /* struct pidfd_config_cgroup */
 
 /* Install @fd at @child_fd in the new process. */
 struct pidfd_config_fd {
@@ -253,6 +254,17 @@ struct pidfd_config_load {
 	__s32 dirfd;
 	__u32 flags;		/* AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW */
 	__u64 path;
+};
+
+/*
+ * Start the process in the version 2 cgroup whose directory @fd refers to, as
+ * with CLONE_INTO_CGROUP, instead of in the caller's. The caller needs the same
+ * permissions as for that, both now and for PIDFD_CONFIG_START. A new cgroup
+ * namespace chosen after this has that cgroup as its root.
+ */
+struct pidfd_config_cgroup {
+	__s32 fd;
+	__u32 __reserved;
 };
 
 #define PIDFD_ID_MAP_UID	1

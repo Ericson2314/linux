@@ -24,6 +24,8 @@
 
 #include <linux/binfmts.h>
 #include <linux/capability.h>
+#include <linux/cgroup.h>
+#include <linux/cgroup_namespace.h>
 #include <linux/cred.h>
 #include <linux/fdtable.h>
 #include <linux/file.h>
@@ -80,6 +82,9 @@ struct pidfd_embryo {
 	struct pid *pid;
 
 	u64 ns_chosen;
+	/* The cgroup to start in, if not the caller's, and what that means. */
+	struct file *cgroup;
+	struct css_set *cset;
 	/* The root was set, rather than left on failfs. */
 	bool root_chosen;
 	/* The root was set to a directory that needs no_new_privs. */
@@ -113,6 +118,10 @@ static void pidfd_embryo_release(void *data)
 	embryo_exec_free(e->exec);
 	if (e->task)
 		fork_free_embryo(e->task);
+	if (e->cgroup) {
+		cgroup_put_spawn_css_set(e->cset);
+		fput(e->cgroup);
+	}
 	put_pid(e->pid);
 	mmdrop(e->mm);
 	kfree(e);
@@ -450,11 +459,25 @@ static int embryo_set_ns(struct pidfd_embryo *e,
 			return -EPERM;
 		nsp = e->task->nsproxy;
 		old = *nsp;
-		err = nsproxy_copy_ns(nsp, current->nsproxy, arg->type,
-				      new ? arg->type : 0,
-				      e->task->real_cred->user_ns, NULL);
-		if (err)
-			return err;
+		if (arg->type == CLONE_NEWCGROUP && new && e->cgroup) {
+			struct cgroup_namespace *ns;
+
+			/* Rooted in the cgroup that the process will be in. */
+			ns = copy_cgroup_ns(CLONE_NEWCGROUP,
+					    e->task->real_cred->user_ns,
+					    current->nsproxy->cgroup_ns,
+					    e->cset);
+			if (IS_ERR(ns))
+				return PTR_ERR(ns);
+			nsp->cgroup_ns = ns;
+		} else {
+			err = nsproxy_copy_ns(nsp, current->nsproxy, arg->type,
+					      new ? arg->type : 0,
+					      e->task->real_cred->user_ns,
+					      NULL);
+			if (err)
+				return err;
+		}
 		/* The task's namespaces are in use: make the new one so too. */
 		nsproxy_ns_active_get(nsp);
 		nsproxy_ns_active_put(&old);
@@ -464,6 +487,34 @@ static int embryo_set_ns(struct pidfd_embryo *e,
 }
 
 /* An fd for one of the embryo's namespaces, e.g. to set it up. */
+/*
+ * Where to put the process when it is started, as CLONE_INTO_CGROUP: until then
+ * it is in no cgroup. The caller has to be allowed to do that, now and then.
+ */
+static int embryo_set_cgroup(struct pidfd_embryo *e,
+			     const struct pidfd_config_cgroup *arg)
+{
+	struct file *file __free(fput) = NULL;
+	struct css_set *cset;
+
+	if (arg->__reserved)
+		return -EINVAL;
+	file = fget_raw(arg->fd);
+	if (!file)
+		return -EBADF;
+	cset = cgroup_get_spawn_css_set(file);
+	if (IS_ERR(cset))
+		return PTR_ERR(cset);
+
+	if (e->cgroup) {
+		cgroup_put_spawn_css_set(e->cset);
+		fput(e->cgroup);
+	}
+	e->cset = cset;
+	e->cgroup = no_free_ptr(file);
+	return 0;
+}
+
 /* As the caller writing to the uid_map or gid_map file of the process. */
 static int embryo_set_id_map(struct pidfd_embryo *e,
 			     const struct pidfd_config_id_map *arg)
@@ -811,6 +862,10 @@ static int embryo_start(struct file *file, struct pidfd_embryo *e)
 
 	if (!e->exec->program || !e->exec->program->args_set)
 		return -EINVAL;
+	if (e->cgroup) {
+		args.flags |= CLONE_INTO_CGROUP;
+		args.cgroup_file = e->cgroup;
+	}
 	if ((e->ns_chosen & PIDFD_NS_REQUIRED) != PIDFD_NS_REQUIRED)
 		return -EINVAL;
 	err = embryo_check_null(e);
@@ -956,6 +1011,12 @@ SYSCALL_DEFINE4(pidfd_config, int, fd, unsigned int, cmd,
 
 		err = config_arg(arg, uarg, usize);
 		return err ?: embryo_set_id_map(e, &arg);
+	}
+	case PIDFD_CONFIG_SET_CGROUP: {
+		struct pidfd_config_cgroup arg;
+
+		err = config_arg(arg, uarg, usize);
+		return err ?: embryo_set_cgroup(e, &arg);
 	}
 	case PIDFD_CONFIG_START:
 		if (uarg || usize)
