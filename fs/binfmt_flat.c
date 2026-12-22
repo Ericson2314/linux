@@ -414,8 +414,14 @@ static inline u32 __user *skip_got_header(struct mm_struct *mm, u32 __user *rp)
 	return rp;
 }
 
-static int load_flat_file(struct linux_binprm *bprm,
-		struct lib_info *libinfo, unsigned long *extra_stack)
+/* What load_flat_binary() leaves for setting the arguments and starting. */
+struct flat_loaded {
+	unsigned long entry;
+	unsigned long stack_len;	/* asked for by the program */
+};
+
+static int load_flat_file(struct linux_binprm *bprm, struct lib_info *libinfo,
+			  struct flat_loaded *loaded)
 {
 	struct task_struct *tsk = bprm->task;
 	struct mm_struct *mm = bprm->mm;
@@ -437,10 +443,6 @@ static int load_flat_file(struct linux_binprm *bprm,
 	data_len  = ntohl(hdr->data_end) - ntohl(hdr->data_start);
 	bss_len   = ntohl(hdr->bss_end) - ntohl(hdr->data_end);
 	stack_len = ntohl(hdr->stack_size);
-	if (extra_stack) {
-		stack_len += *extra_stack;
-		*extra_stack = stack_len;
-	}
 	relocs    = ntohl(hdr->reloc_count);
 	flags     = ntohl(hdr->flags);
 	rev       = ntohl(hdr->rev);
@@ -519,6 +521,12 @@ static int load_flat_file(struct linux_binprm *bprm,
 	}
 
 	/*
+	 * The stack is mapped with the arguments, as its size depends on them:
+	 * see write_flat_args().
+	 */
+	loaded->stack_len = stack_len;
+
+	/*
 	 * Load the program into mm while current is untouched, so that a
 	 * failure is returned to the caller, as the ELF loader does.
 	 */
@@ -530,7 +538,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 	/*
 	 * calculate the extra space we need to map in
 	 */
-	extra = max_t(unsigned long, bss_len + stack_len,
+	extra = max_t(unsigned long, bss_len,
 			relocs * sizeof(unsigned long));
 
 	/*
@@ -574,8 +582,8 @@ static int load_flat_file(struct linux_binprm *bprm,
 				DATA_START_OFFSET_WORDS * sizeof(unsigned long),
 				FLAT_DATA_ALIGN);
 
-		pr_debug("Allocated data+bss+stack (%u bytes): %lx\n",
-			 data_len + bss_len + stack_len, datapos);
+		pr_debug("Allocated data+bss (%u bytes): %lx\n",
+			 data_len + bss_len, datapos);
 
 		fpos = ntohl(hdr->data_start);
 #ifdef CONFIG_BINFMT_ZFLAT
@@ -710,16 +718,13 @@ static int load_flat_file(struct linux_binprm *bprm,
 	mm->start_data = datapos;
 	mm->end_data = datapos + data_len;
 	/*
-	 * set up the brk stuff, uses any slack left in data/bss/stack
-	 * allocation.  We put the brk after the bss (between the bss
-	 * and stack) like other platforms.
-	 * Userspace code relies on the stack pointer starting out at
-	 * an address right at the end of a page.
+	 * set up the brk stuff, uses any slack left in data/bss
+	 * allocation.  We put the brk after the bss like other platforms.
 	 */
 	mm->start_brk = datapos + data_len + bss_len;
 	mm->brk = (mm->start_brk + 3) & ~3;
 #ifndef CONFIG_MMU
-	mm->context.end_brk = memp + memp_size - stack_len;
+	mm->context.end_brk = memp + memp_size;
 #endif
 
 	if (flags & FLAT_FLAG_KTRACE) {
@@ -848,11 +853,10 @@ static int load_flat_file(struct linux_binprm *bprm,
 	flush_icache_user_range(start_code, end_code);
 #endif
 
-	/* zero the BSS,  BRK and stack areas */
+	/* zero the BSS and BRK areas */
 	if (exec_clear_mm(mm, datapos + data_len, bss_len +
-		       (memp + memp_size - stack_len -		/* end brk */
-		       libinfo->lib_list[0].start_brk) +	/* start brk */
-		       stack_len))
+			  memp + memp_size -			/* end brk */
+			  libinfo->lib_list[0].start_brk))	/* start brk */
 		return -EFAULT;
 
 	return 0;
@@ -873,8 +877,39 @@ static int write_flat_args(struct linux_binprm *bprm)
 #ifdef CONFIG_MMU
 	return create_flat_tables(bprm, bprm->p);
 #else
+	const struct flat_loaded *loaded = bprm->commit_data;
+	unsigned long stack_len = loaded->stack_len;
 	struct mm_struct *mm = bprm->mm;
+	const struct cred *old_cred;
+	unsigned long stack;
 	int res;
+
+	/*
+	 * We have to add the size of our arguments to our stack size
+	 * otherwise it's too easy for users to create stack overflows
+	 * by passing in a huge argument list.  And yes,  we have to be
+	 * pedantic and include space for the argv/envp array as it may have
+	 * a lot of entries.
+	 */
+	stack_len += PAGE_SIZE * MAX_ARG_PAGES - bprm->p; /* the strings */
+	stack_len += (bprm->argc + 1) * sizeof(char *);   /* the argv array */
+	stack_len += (bprm->envc + 1) * sizeof(char *);   /* the envp array */
+	stack_len += 3 * sizeof(long) + FLAT_STACK_ALIGN; /* argc and so on */
+	stack_len = PAGE_ALIGN(stack_len);
+
+	old_cred = override_creds(bprm->cred);
+	stack = vm_mmap_mm(mm, bprm->task, NULL, 0, stack_len,
+			   PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, 0);
+	revert_creds(old_cred);
+	if (!stack || IS_ERR_VALUE(stack))
+		return stack ?: -ENOMEM;
+
+	/*
+	 * Userspace code relies on the stack pointer starting out at
+	 * an address right at the end of a page.
+	 */
+	mm->start_stack = stack + stack_len - 4;
+	pr_debug("sp=%lx\n", mm->start_stack);
 
 	/* copy the arg pages onto the stack */
 	res = transfer_args_to_stack(bprm, &mm->start_stack);
@@ -887,7 +922,9 @@ static int write_flat_args(struct linux_binprm *bprm)
 /* Give current the program that has been loaded into bprm->mm, and start it. */
 static int commit_flat_binary(struct linux_binprm *bprm)
 {
-	unsigned long start_addr = *(unsigned long *)bprm->commit_data;
+	const struct flat_loaded *loaded = bprm->commit_data;
+	/* start_thread() may be a macro that modifies it. */
+	unsigned long start_addr = loaded->entry;
 	struct pt_regs *regs = current_pt_regs();
 	struct mm_struct *mm = bprm->mm;
 	int res;
@@ -919,26 +956,11 @@ static int load_flat_binary(struct linux_binprm *bprm)
 	struct task_struct *tsk __maybe_unused = bprm->task;
 	struct mm_struct *mm = bprm->mm;
 	const struct cred *old_cred;
-	unsigned long stack_len = 0;
-	unsigned long *start_addr;
+	struct flat_loaded *loaded __free(kfree) = NULL;
 	int res;
 	int i, j;
 
 	memset(&libinfo, 0, sizeof(libinfo));
-
-	/*
-	 * We have to add the size of our arguments to our stack size
-	 * otherwise it's too easy for users to create stack overflows
-	 * by passing in a huge argument list.  And yes,  we have to be
-	 * pedantic and include space for the argv/envp array as it may have
-	 * a lot of entries.
-	 */
-#ifndef CONFIG_MMU
-	stack_len += PAGE_SIZE * MAX_ARG_PAGES - bprm->p; /* the strings */
-#endif
-	stack_len += (bprm->argc + 1) * sizeof(char *);   /* the argv array */
-	stack_len += (bprm->envc + 1) * sizeof(char *);   /* the envp array */
-	stack_len = ALIGN(stack_len, FLAT_STACK_ALIGN);
 
 	res = exec_prepare_creds(bprm);
 	if (res)
@@ -947,7 +969,11 @@ static int load_flat_binary(struct linux_binprm *bprm)
 	/* Load as the new program, which the LSMs check mappings for. */
 	old_cred = override_creds(bprm->cred);
 
-	res = load_flat_file(bprm, &libinfo, &stack_len);
+	res = -ENOMEM;
+	loaded = kmalloc_obj(*loaded);
+	if (!loaded)
+		goto out;
+	res = load_flat_file(bprm, &libinfo, loaded);
 	if (res < 0)
 		goto out;
 
@@ -970,26 +996,16 @@ static int load_flat_binary(struct linux_binprm *bprm)
 
 #ifdef CONFIG_MMU
 	res = setup_arg_pages(bprm, STACK_TOP_MM(mm, tsk), EXSTACK_DEFAULT);
-#else
-	/* Stash our initial stack pointer into the mm structure */
-	mm->start_stack =
-		((mm->context.end_brk + stack_len + 3) & ~3) - 4;
-	pr_debug("sp=%lx\n", mm->start_stack);
-
-#endif
 	if (res)
 		goto out;
+#endif
 
 	/* Fake some return addresses to ensure the call chain will
 	 * initialise library in order for us.  We are required to call
 	 * lib 1 first, then 2, ... and finally the main program (id 0).
 	 */
-	res = -ENOMEM;
-	start_addr = kmalloc_obj(*start_addr);
-	if (!start_addr)
-		goto out;
-	*start_addr = libinfo.lib_list[0].entry;
-	bprm->commit_data = start_addr;
+	loaded->entry = libinfo.lib_list[0].entry;
+	bprm->commit_data = no_free_ptr(loaded);
 	bprm->write_args = write_flat_args;
 	bprm->commit = commit_flat_binary;
 	res = 0;
