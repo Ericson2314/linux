@@ -7,6 +7,7 @@
 #include <linux/sched.h>
 
 struct mnt_namespace;
+struct ns_common;
 struct uts_namespace;
 struct ipc_namespace;
 struct pid_namespace;
@@ -57,7 +58,11 @@ struct nsset {
 	struct nsproxy *nsproxy;
 	struct fs_struct *fs;
 	const struct cred *cred;
+	/* This is all that of an embryonic process, not of current. */
+	bool embryo;
 };
+
+int nsset_install(struct nsset *nsset, struct ns_common *ns);
 
 static inline struct cred *nsset_cred(struct nsset *set)
 {
