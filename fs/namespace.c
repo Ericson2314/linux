@@ -5393,10 +5393,28 @@ out:
 	return err;
 }
 
+/* The user namespace that @ufd refers to, with a reference. */
+static struct user_namespace *get_user_ns_by_fd(int ufd)
+{
+	struct ns_common *ns;
+
+	CLASS(fd, f)(ufd);
+	if (fd_empty(f))
+		return ERR_PTR(-EBADF);
+
+	if (!proc_ns_file(fd_file(f)))
+		return ERR_PTR(-EINVAL);
+
+	ns = get_proc_ns(file_inode(fd_file(f)));
+	if (ns->ns_type != CLONE_NEWUSER)
+		return ERR_PTR(-EINVAL);
+
+	return get_user_ns(container_of(ns, struct user_namespace, ns));
+}
+
 static int build_mount_idmapped(const struct mount_attr *attr, size_t usize,
 				struct mount_kattr *kattr)
 {
-	struct ns_common *ns;
 	struct user_namespace *mnt_userns;
 
 	if (!((attr->attr_set | attr->attr_clr) & MOUNT_ATTR_IDMAP))
@@ -5423,16 +5441,9 @@ static int build_mount_idmapped(const struct mount_attr *attr, size_t usize,
 	if (attr->userns_fd > INT_MAX)
 		return -EINVAL;
 
-	CLASS(fd, f)(attr->userns_fd);
-	if (fd_empty(f))
-		return -EBADF;
-
-	if (!proc_ns_file(fd_file(f)))
-		return -EINVAL;
-
-	ns = get_proc_ns(file_inode(fd_file(f)));
-	if (ns->ns_type != CLONE_NEWUSER)
-		return -EINVAL;
+	mnt_userns = get_user_ns_by_fd(attr->userns_fd);
+	if (IS_ERR(mnt_userns))
+		return PTR_ERR(mnt_userns);
 
 	/*
 	 * The initial idmapping cannot be used to create an idmapped
@@ -5442,15 +5453,14 @@ static int build_mount_idmapped(const struct mount_attr *attr, size_t usize,
 	 * can just create a dedicated identity mapping to achieve the same
 	 * result.
 	 */
-	mnt_userns = container_of(ns, struct user_namespace, ns);
-	if (mnt_userns == &init_user_ns)
+	if (mnt_userns == &init_user_ns ||
+	    /* We're not controlling the target namespace. */
+	    !ns_capable(mnt_userns, CAP_SYS_ADMIN)) {
+		put_user_ns(mnt_userns);
 		return -EPERM;
+	}
 
-	/* We're not controlling the target namespace. */
-	if (!ns_capable(mnt_userns, CAP_SYS_ADMIN))
-		return -EPERM;
-
-	kattr->mnt_userns = get_user_ns(mnt_userns);
+	kattr->mnt_userns = mnt_userns;
 	return 0;
 }
 
