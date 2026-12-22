@@ -172,6 +172,14 @@ Steps:
    order is an opt-in (`ARCH_HAS_STAGED_EXEC`), x86 first; the others keep
    the old order until converted. Done so far: `mm_personality()`,
    `mm_randomize()`, `mm_task_size()` and x86 `MM_CONTEXT_ADDR32` readers.
+   Done (2026-12-21): on x86-64, `execve()` loads the whole ELF image into
+   `bprm->mm` before `begin_new_exec()` (`exec_prepare_creds()`,
+   `STAGE_PERSONALITY()`, `exec_stage_layout()`, `override_creds()`,
+   `AT_EXECFD` filled in after commit), and an unloadable program now fails
+   `execve()` instead of SIGSEGV (selftest `exec/exec_load_error`, fails on
+   the old kernel). Still open in that path: argv/envp are copied before
+   the image (the provisional stack remains), and `#!`/`binfmt_misc` still
+   rewrite argv in place.
 7. Features:
    - `SET_ABI`.
    - `LOAD {dirfd, path, flags}`, then `SET_ARGV` and `SET_ENVP` in either
