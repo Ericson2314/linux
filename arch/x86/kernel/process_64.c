@@ -719,7 +719,6 @@ void mm_set_personality_64bit(struct mm_struct *mm)
 	if (!mm)
 		return;
 	__set_bit(MM_CONTEXT_HAS_VSYSCALL, &mm->context.flags);
-	__clear_bit(MM_CONTEXT_ADDR32, &mm->context.flags);
 }
 
 /* The part of the ia32 or x32 ABI that belongs to the address space @mm. */
@@ -740,7 +739,6 @@ void mm_set_personality_ia32(struct mm_struct *mm, bool x32)
 		__set_bit(MM_CONTEXT_UPROBE_IA32, &mm->context.flags);
 #endif
 	}
-	__set_bit(MM_CONTEXT_ADDR32, &mm->context.flags);
 }
 
 /*

@@ -72,6 +72,8 @@ struct compat_statfs {
 #define compat_user_stack_pointer() (user_stack_pointer(task_pt_regs(current)))
 #define COMPAT_MINSIGSTKSZ	2048
 
+#define task_is_compat(tsk) is_compat_thread(task_thread_info(tsk))
+
 static inline int is_compat_task(void)
 {
 	return test_thread_flag(TIF_32BIT);

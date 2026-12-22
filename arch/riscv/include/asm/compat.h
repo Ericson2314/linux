@@ -11,6 +11,8 @@
 #include <linux/sched.h>
 #include <asm-generic/compat.h>
 
+#define task_is_compat(tsk) is_compat_thread(task_thread_info(tsk))
+
 static inline int is_compat_task(void)
 {
 	if (!IS_ENABLED(CONFIG_COMPAT))

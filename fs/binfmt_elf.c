@@ -88,6 +88,12 @@ static int fill_execfd_auxv(struct linux_binprm *bprm, struct mm_struct *mm)
 	return 0;
 }
 
+/* Whether a program is a 32-bit one on a 64-bit kernel. */
+static inline bool elf_is_compat(const struct elfhdr *ex)
+{
+	return IS_ENABLED(CONFIG_COMPAT) && ex->e_ident[EI_CLASS] == ELFCLASS32;
+}
+
 /* Only used where CONFIG_ARCH_HAS_STAGED_EXEC, which defines it. */
 #ifndef STAGE_PERSONALITY
 #define STAGE_PERSONALITY(mm, ex, personality) ELF_PERSONALITY(ex, personality)
@@ -1154,6 +1160,7 @@ out_free_interp:
 		 * here: see mm_personality().
 		 */
 		mm = bprm->mm;
+		mm->exec_compat = elf_is_compat(elf_ex);
 		retval = exec_prepare_creds(bprm);
 		if (retval)
 			goto out_free_dentry;
@@ -1176,6 +1183,7 @@ out_free_interp:
 		if (retval)
 			goto out_free_dentry;
 		mm = tsk->mm;
+		mm->exec_compat = elf_is_compat(elf_ex);
 
 		/* Do this immediately, since STACK_TOP as used in setup_arg_pages
 		   may depend on the personality.  */
@@ -1310,7 +1318,7 @@ out_free_interp:
 				/* On ET_DYN with PT_INTERP, we do the ASLR. */
 				load_bias = ELF_ET_DYN_BASE_MM(mm, tsk);
 				if (mm_randomize(mm, tsk))
-					load_bias += arch_mmap_rnd_mm(mm, tsk);
+					load_bias += arch_mmap_rnd(mm, tsk);
 				/* Adjust alignment as requested. */
 				if (alignment)
 					load_bias &= ~(alignment - 1);

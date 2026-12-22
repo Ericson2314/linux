@@ -947,6 +947,9 @@ static inline bool mm_randomize(const struct mm_struct *mm,
 	return mm == tsk->mm ? tsk->flags & PF_RANDOMIZE : mm->exec_randomize;
 }
 
+/* Whether @mm is for a 32-bit program on a 64-bit kernel, as mm_personality(). */
+bool mm_is_compat(const struct mm_struct *mm, struct task_struct *tsk);
+
 /* The size of the address space @mm is for, as mm_personality(). */
 static inline unsigned long mm_task_size(const struct mm_struct *mm,
 					 struct task_struct *tsk)

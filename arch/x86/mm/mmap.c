@@ -49,11 +49,7 @@ unsigned long task_size_32bit(void)
  */
 bool mm_mmap_is_ia32(struct mm_struct *mm, struct task_struct *tsk)
 {
-	if (mm == tsk->mm)
-		return task_mmap_is_ia32(tsk);
-	return IS_ENABLED(CONFIG_X86_32) ||
-	       (IS_ENABLED(CONFIG_COMPAT) &&
-		test_bit(MM_CONTEXT_ADDR32, &mm->context.flags));
+	return IS_ENABLED(CONFIG_X86_32) || mm_is_compat(mm, tsk);
 }
 
 bool mm_in_32bit_syscall(struct mm_struct *mm, struct task_struct *tsk)
@@ -108,16 +104,10 @@ static unsigned long arch_rnd(struct mm_struct *mm, struct task_struct *tsk,
 	return (get_random_long() & ((1UL << rndbits) - 1)) << PAGE_SHIFT;
 }
 
-/* The mmap randomization of the program being loaded into @mm. */
-unsigned long arch_mmap_rnd_mm(struct mm_struct *mm, struct task_struct *tsk)
+unsigned long arch_mmap_rnd(struct mm_struct *mm, struct task_struct *tsk)
 {
 	return arch_rnd(mm, tsk, mm_mmap_is_ia32(mm, tsk) ? mmap32_rnd_bits :
 							  mmap64_rnd_bits);
-}
-
-unsigned long arch_mmap_rnd(void)
-{
-	return arch_mmap_rnd_mm(current->mm, current);
 }
 
 static unsigned long mmap_base(struct mm_struct *mm, struct task_struct *tsk,

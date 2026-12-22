@@ -144,6 +144,8 @@ struct compat_shmid64_ds {
 };
 
 #ifdef CONFIG_COMPAT
+#define task_is_compat(tsk) test_tsk_thread_flag(tsk, TIF_32BIT)
+
 static inline int is_compat_task(void)
 {
 	return test_thread_flag(TIF_32BIT);

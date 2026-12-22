@@ -365,14 +365,15 @@ unsigned long randomize_stack_top(unsigned long stack_top)
 	return randomize_stack_top_mm(current->mm, current, stack_top);
 }
 
-#ifdef CONFIG_ARCH_HAS_ELF_RANDOMIZE
-/* For architectures whose arch_mmap_rnd() only follows current. */
-unsigned long __weak arch_mmap_rnd_mm(struct mm_struct *mm,
-				      struct task_struct *tsk)
-{
-	return arch_mmap_rnd();
-}
+/* For architectures without a 32-bit ABI next to a 64-bit one. */
+#ifndef task_is_compat
+#define task_is_compat(tsk) false
 #endif
+
+bool mm_is_compat(const struct mm_struct *mm, struct task_struct *tsk)
+{
+	return mm == tsk->mm ? task_is_compat(tsk) : mm->exec_compat;
+}
 
 /**
  * randomize_page - Generate a random, page aligned address
@@ -409,19 +410,19 @@ unsigned long randomize_page(unsigned long start, unsigned long range)
 #ifdef CONFIG_ARCH_WANT_DEFAULT_TOPDOWN_MMAP_LAYOUT
 unsigned long __weak arch_randomize_brk(struct mm_struct *mm)
 {
-	/* Is the current task 32bit ? */
-	if (!IS_ENABLED(CONFIG_64BIT) || is_compat_task())
+	/* Is the program being loaded 32bit ? */
+	if (!IS_ENABLED(CONFIG_64BIT) || mm->exec_compat)
 		return randomize_page(mm->brk, SZ_32M);
 
 	return randomize_page(mm->brk, SZ_1G);
 }
 
-unsigned long arch_mmap_rnd(void)
+unsigned long arch_mmap_rnd(struct mm_struct *mm, struct task_struct *tsk)
 {
 	unsigned long rnd;
 
 #ifdef CONFIG_HAVE_ARCH_MMAP_RND_COMPAT_BITS
-	if (is_compat_task())
+	if (mm_is_compat(mm, tsk))
 		rnd = get_random_long() & ((1UL << mmap_rnd_compat_bits) - 1);
 	else
 #endif /* CONFIG_HAVE_ARCH_MMAP_RND_COMPAT_BITS */
@@ -491,7 +492,7 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 	unsigned long random_factor = 0UL;
 
 	if (mm_randomize(mm, tsk))
-		random_factor = arch_mmap_rnd();
+		random_factor = arch_mmap_rnd(mm, tsk);
 
 	if (mmap_is_legacy(mm, tsk, rlim_stack)) {
 		mm->mmap_base = TASK_UNMAPPED_BASE + random_factor;

@@ -133,6 +133,8 @@ static inline int __is_compat_task(struct task_struct *t)
 	return IS_ENABLED(CONFIG_COMPAT) && test_tsk_thread_flag(t, TIF_32BIT);
 }
 
+#define task_is_compat(tsk) __is_compat_task(tsk)
+
 static inline int is_compat_task(void)
 {
 	return __is_compat_task(current);

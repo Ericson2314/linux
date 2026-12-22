@@ -150,6 +150,8 @@ typedef struct compat_sigaltstack {
 } compat_stack_t;
 #define compat_sigaltstack compat_sigaltstack
 
+#define task_is_compat(tsk) test_tsk_thread_flag(tsk, TIF_32BIT_ADDR)
+
 static inline int is_compat_task(void)
 {
 	return test_thread_flag(TIF_32BIT_ADDR);

@@ -125,4 +125,8 @@ int copy_siginfo_to_user32(struct compat_siginfo __user *to,
 #define copy_siginfo_to_user32 copy_siginfo_to_user32
 #endif /* CONFIG_X86_X32_ABI */
 
+/* An ia32 or x32 program, whichever way it last entered the kernel. */
+#define task_is_compat(tsk) \
+	(IS_ENABLED(CONFIG_COMPAT) && test_tsk_thread_flag(tsk, TIF_ADDR32))
+
 #endif /* _ASM_X86_COMPAT_H */

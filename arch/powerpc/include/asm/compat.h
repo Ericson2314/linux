@@ -105,6 +105,9 @@ struct compat_shmid64_ds {
 	compat_ulong_t __unused6;
 };
 
+#define task_is_compat(tsk) \
+	(IS_ENABLED(CONFIG_COMPAT) && is_tsk_32bit_task(tsk))
+
 static inline int is_compat_task(void)
 {
 	return is_32bit_task();

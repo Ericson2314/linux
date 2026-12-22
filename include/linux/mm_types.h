@@ -1245,6 +1245,7 @@ struct mm_struct {
 		 */
 		unsigned int exec_personality;
 		bool exec_randomize;
+		bool exec_compat;	/* a 32-bit program on a 64-bit kernel */
 		pgd_t * pgd;
 
 #ifdef CONFIG_MEMBARRIER

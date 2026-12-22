@@ -2475,7 +2475,7 @@ unsigned long arch_randomize_brk(struct mm_struct *mm)
 	 * which always uses 256MB segments and this may result in a
 	 * performance penalty.
 	 */
-	if (is_32bit_task())
+	if (mm->exec_compat)
 		return randomize_page(mm->brk, SZ_32M);
 	else if (!radix_enabled() && mmu_highuser_ssize == MMU_SEGSIZE_1T)
 		return randomize_page(max_t(unsigned long, mm->brk, SZ_1T), SZ_1G);

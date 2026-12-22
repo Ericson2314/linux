@@ -37,7 +37,7 @@ static inline int mmap_is_legacy(struct mm_struct *mm, struct task_struct *tsk,
 	return sysctl_legacy_va_layout;
 }
 
-unsigned long arch_mmap_rnd(void)
+unsigned long arch_mmap_rnd(struct mm_struct *mm, struct task_struct *tsk)
 {
 	return (get_random_u32() & MMAP_RND_MASK) << PAGE_SHIFT;
 }
@@ -177,7 +177,7 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 	unsigned long random_factor = 0UL;
 
 	if (mm_randomize(mm, tsk))
-		random_factor = arch_mmap_rnd();
+		random_factor = arch_mmap_rnd(mm, tsk);
 
 	/*
 	 * Fall back to the standard layout if the personality
