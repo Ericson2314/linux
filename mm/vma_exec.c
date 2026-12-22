@@ -97,37 +97,20 @@ int relocate_vma_down(struct vm_area_struct *vma, unsigned long shift)
 }
 
 /*
- * Establish the stack VMA in an execve'd process, located temporarily at the
- * maximum stack address provided by the architecture.
- *
- * We later relocate this downwards in relocate_vma_down().
- *
- * This function is almost certainly NOT what you want for anything other than
- * early executable initialisation.
- *
- * On success, returns 0 and sets *vmap to the stack VMA and *top_mem_p to the
- * maximum addressable location in the stack (that is capable of storing a
- * system word of data).
+ * Create the stack of a new program in @mm, which is not in use yet, and whose
+ * mmap_lock is held for writing. It is one page at @start, for expand_stack() to
+ * expand from there.
  */
-int create_init_stack_vma(struct mm_struct *mm, struct vm_area_struct **vmap,
-			  unsigned long *top_mem_p)
+int create_stack_vma(struct mm_struct *mm, unsigned long start,
+		     vm_flags_t vm_flags, struct vm_area_struct **vmap)
 {
-	vma_flags_t flags = VMA_STACK_INCOMPLETE_SETUP;
+	vma_flags_t flags = legacy_to_vma_flags(vm_flags);
 	struct vm_area_struct *vma;
 	int err;
-
-	/* VMA_STACK_FLAGS and VMA_STACK_INCOMPLETE_SETUP must not overlap. */
-	VM_WARN_ON_ONCE(vma_flags_test_any_mask(&flags,
-						 VMA_STACK_FLAGS(mm, current)));
 
 	vma = vm_area_alloc(mm);
 	if (!vma)
 		return -ENOMEM;
-
-	if (mmap_write_lock_killable(mm)) {
-		err = -EINTR;
-		goto err_free;
-	}
 
 	/*
 	 * Need to be called with mmap write lock
@@ -135,19 +118,11 @@ int create_init_stack_vma(struct mm_struct *mm, struct vm_area_struct **vmap,
 	 */
 	err = ksm_execve(mm);
 	if (err)
-		goto err_ksm;
+		goto err_free;
 
-	vma_flags_set_mask(&flags, VMA_STACK_FLAGS(mm, current));
 	vma_set_anonymous(vma);
-
-	/*
-	 * Place the stack at the largest stack address the architecture
-	 * supports. Later, we'll move this to an appropriate place. We don't
-	 * use STACK_TOP because that can depend on attributes which aren't
-	 * configured yet.
-	 */
-	vma->vm_end = STACK_TOP_MAX;
-	vma->vm_start = vma->vm_end - PAGE_SIZE;
+	vma->vm_start = start;
+	vma->vm_end = start + PAGE_SIZE;
 	if (pgtable_supports_soft_dirty())
 		vma_flags_set(&flags, VMA_SOFTDIRTY_BIT);
 	vma->flags = flags;
@@ -157,16 +132,13 @@ int create_init_stack_vma(struct mm_struct *mm, struct vm_area_struct **vmap,
 	if (err)
 		goto err;
 
-	mm->stack_vm = mm->total_vm = 1;
-	mmap_write_unlock(mm);
+	mm->stack_vm = 1;
+	mm->total_vm++;
 	*vmap = vma;
-	*top_mem_p = vma->vm_end - sizeof(void *);
 	return 0;
 
 err:
 	ksm_exit(mm);
-err_ksm:
-	mmap_write_unlock(mm);
 err_free:
 	*vmap = NULL;
 	vm_area_free(vma);

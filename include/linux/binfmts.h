@@ -41,6 +41,8 @@ struct linux_binprm {
 	/* user_ns published to task->exec_state at execve, narrowed by would_dump(). */
 	struct user_namespace *user_ns;
 	unsigned long p; /* current top of mem */
+	unsigned long args_end;	/* p before there are any argument strings */
+	unsigned long arg_rlim;	/* RLIMIT_STACK to derive their limit from */
 	unsigned int
 		/* Should an execfd be passed to userspace? */
 		have_execfd:1,
@@ -73,6 +75,7 @@ struct linux_binprm {
 	struct file *interpreter;
 	struct file *loader;
 	struct file *file;
+	struct list_head levels;	/* all the files, for bprm_set_args() */
 	struct cred *cred;	/* new credentials */
 	int unsafe;		/* how unsafe this exec is (mask of LSM_UNSAFE_*) */
 	unsigned int per_clear;	/* bits to clear in current->personality */

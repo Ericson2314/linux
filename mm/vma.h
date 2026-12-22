@@ -829,8 +829,8 @@ int mmap_hook_validate(unsigned long orig_start, unsigned long orig_end,
 		       const struct vm_area_struct *vma);
 
 /* vma_exec.c */
-int create_init_stack_vma(struct mm_struct *mm, struct vm_area_struct **vmap,
-			  unsigned long *top_mem_p);
+int create_stack_vma(struct mm_struct *mm, unsigned long start,
+		     vm_flags_t vm_flags, struct vm_area_struct **vmap);
 int relocate_vma_down(struct vm_area_struct *vma, unsigned long shift);
 
 /*

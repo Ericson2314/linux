@@ -250,10 +250,8 @@ static bool valid_arg_len(struct linux_binprm *bprm, long len)
 #endif /* CONFIG_MMU */
 
 /*
- * Create a new mm_struct and populate it with a temporary stack
- * vm_area_struct.  We don't have enough context at this point to set the stack
- * flags, permissions, and offset, so we use temporary values.  We'll update
- * them later in setup_arg_pages().
+ * Create a new mm_struct. Where the stack goes depends on the program, so with
+ * an MMU setup_arg_pages() creates that.
  */
 static int bprm_mm_init(struct linux_binprm *bprm)
 {
@@ -271,14 +269,12 @@ static int bprm_mm_init(struct linux_binprm *bprm)
 	/* Save current stack limit for all calculations made during exec. */
 	task_lock(bprm->task->group_leader);
 	bprm->rlim_stack = bprm->task->signal->rlim[RLIMIT_STACK];
+	bprm->arg_rlim = bprm->rlim_stack.rlim_cur;
 	task_unlock(bprm->task->group_leader);
 
 #ifndef CONFIG_MMU
 	bprm->p = PAGE_SIZE * MAX_ARG_PAGES - sizeof(void *);
-#else
-	err = create_init_stack_vma(bprm->mm, &bprm->vma, &bprm->p);
-	if (err)
-		goto err;
+	bprm->args_end = bprm->p;
 #endif
 
 	return 0;
@@ -413,7 +409,7 @@ static int bprm_stack_limits(struct linux_binprm *bprm)
 	 *    to work from.
 	 */
 	limit = _STK_LIM / 4 * 3;
-	limit = min(limit, bprm->rlim_stack.rlim_cur / 4);
+	limit = min(limit, bprm->arg_rlim / 4);
 	/*
 	 * We've historically supported up to 32 pages (ARG_MAX)
 	 * of argument strings even with small stacks
@@ -596,25 +592,20 @@ static int copy_strings_kernel(int argc, const char *const *argv,
 #ifdef CONFIG_MMU
 
 /*
- * Finalizes the stack vm_area_struct. The flags and permissions are updated,
- * the stack is optionally relocated, and some extra space is added.
+ * Create the stack in the address space of the new program, with the
+ * permissions that the program asks for and some extra space. The arguments are
+ * copied to it later, by bprm_set_args().
  */
 int setup_arg_pages(struct linux_binprm *bprm,
 		    unsigned long stack_top,
 		    int executable_stack)
 {
-	int ret;
-	unsigned long stack_shift;
-	struct vm_area_struct *vma = bprm->vma;
-	struct mm_struct *mm = vma->vm_mm;
-	struct vm_area_struct *prev = NULL;
-	vm_flags_t vm_flags;
+	struct mm_struct *mm = bprm->mm;
 	unsigned long stack_base;
-	unsigned long stack_size;
 	unsigned long stack_expand;
 	unsigned long rlim_stack;
-	struct mmu_gather tlb;
-	struct vma_iterator vmi;
+	vm_flags_t vm_flags;
+	int ret;
 
 #ifdef CONFIG_STACK_GROWSUP
 	/* Limit stack size */
@@ -626,33 +617,17 @@ int setup_arg_pages(struct linux_binprm *bprm,
 	if (mm_randomize(mm, bprm->task))
 		stack_base += (STACK_RND_MASK << PAGE_SHIFT);
 
-	/* Make sure we didn't let the argument array grow too large. */
-	if (vma->vm_end - vma->vm_start > stack_base)
-		return -ENOMEM;
-
 	stack_base = PAGE_ALIGN(stack_top - stack_base);
-
-	stack_shift = vma->vm_start - stack_base;
-	mm->arg_start = bprm->p - stack_shift;
-	bprm->p = vma->vm_end - stack_shift;
 #else
 	stack_top = arch_align_stack(mm, bprm->task, stack_top);
 	stack_top = PAGE_ALIGN(stack_top);
 
 	if (unlikely(stack_top < mmap_min_addr) ||
-	    unlikely(vma->vm_end - vma->vm_start >= stack_top - mmap_min_addr))
+	    unlikely(stack_top - mmap_min_addr <= PAGE_SIZE))
 		return -ENOMEM;
 
-	stack_shift = vma->vm_end - stack_top;
-
-	bprm->p -= stack_shift;
-	mm->arg_start = bprm->p;
+	stack_base = stack_top - PAGE_SIZE;
 #endif
-
-	bprm->exec -= stack_shift;
-
-	if (mmap_write_lock_killable(mm))
-		return -EINTR;
 
 	vm_flags = VM_STACK_FLAGS(mm, bprm->task);
 
@@ -666,56 +641,38 @@ int setup_arg_pages(struct linux_binprm *bprm,
 	else if (executable_stack == EXSTACK_DISABLE_X)
 		vm_flags &= ~VM_EXEC;
 	vm_flags |= mm->def_flags;
-	vm_flags |= VM_STACK_INCOMPLETE_SETUP;
-
-	vma_iter_init(&vmi, mm, vma->vm_start);
-
-	tlb_gather_mmu(&tlb, mm);
-	ret = mprotect_fixup(&vmi, &tlb, vma, &prev, vma->vm_start, vma->vm_end,
-			vm_flags);
-	tlb_finish_mmu(&tlb);
-
-	if (ret)
-		goto out_unlock;
-	BUG_ON(prev != vma);
 
 	if (unlikely(vm_flags & VM_EXEC)) {
 		pr_warn_once("process '%pD4' started with executable stack\n",
 			     bprm->file);
 	}
 
-	/* Move stack pages down in memory. */
-	if (stack_shift) {
-		/*
-		 * During bprm_mm_init(), we create a temporary stack at STACK_TOP_MAX.  Once
-		 * the binfmt code determines where the new stack should reside, we shift it to
-		 * its final location.
-		 */
-		ret = relocate_vma_down(vma, stack_shift);
-		if (ret)
-			goto out_unlock;
-	}
+	if (mmap_write_lock_killable(mm))
+		return -EINTR;
 
-	/* mprotect_fixup is overkill to remove the temporary stack flags */
-	vm_flags_clear(vma, VM_STACK_INCOMPLETE_SETUP);
+	ret = create_stack_vma(mm, stack_base, vm_flags, &bprm->vma);
+	if (ret)
+		goto out_unlock;
+
+	bprm->args_end = bprm->vma->vm_end - sizeof(void *);
+	bprm->p = bprm->args_end;
+	mm->start_stack = bprm->p;
 
 	stack_expand = 131072UL; /* randomly 32*4k (or 2*64k) pages */
-	stack_size = vma->vm_end - vma->vm_start;
 	/*
 	 * Align this down to a page boundary as expand_stack
 	 * will align it up.
 	 */
 	rlim_stack = bprm->rlim_stack.rlim_cur & PAGE_MASK;
 
-	stack_expand = min(rlim_stack, stack_size + stack_expand);
+	stack_expand = min(rlim_stack, PAGE_SIZE + stack_expand);
 
 #ifdef CONFIG_STACK_GROWSUP
-	stack_base = vma->vm_start + stack_expand;
+	stack_base = bprm->vma->vm_start + stack_expand;
 #else
-	stack_base = vma->vm_end - stack_expand;
+	stack_base = bprm->vma->vm_end - stack_expand;
 #endif
-	mm->start_stack = bprm->p;
-	ret = expand_stack_locked(vma, stack_base);
+	ret = expand_stack_locked(bprm->vma, stack_base);
 	if (ret)
 		ret = -EFAULT;
 
@@ -1639,6 +1596,55 @@ void bprm_drop_loader(struct linux_binprm *bprm)
 	do_close_execat(no_free_ptr(bprm->loader));
 }
 
+/*
+ * One file on the way from the one that execve() was given to the one that is
+ * loaded, each of which but the last is run by the next.
+ */
+struct exec_level {
+	struct list_head list;
+	struct file *file;
+	const char *name;		/* bprm->interp for this file */
+	/* How the next one runs it, if that changes the arguments. */
+	const char *interp;
+	const char *arg;
+	bool keep_argv0;
+	char buf[BINPRM_BUF_SIZE];	/* the start of the file */
+};
+
+static int bprm_add_level(struct linux_binprm *bprm)
+{
+	struct exec_level *level = kzalloc_obj(*level);
+	int retval;
+
+	if (!level)
+		return -ENOMEM;
+	list_add_tail(&level->list, &bprm->levels);
+
+	level->name = kstrdup(bprm->interp, GFP_KERNEL);
+	if (!level->name)
+		return -ENOMEM;
+
+	/* What is checked later has to be what has been read. */
+	retval = exe_file_deny_write_access(bprm->file);
+	if (retval)
+		return retval;
+	level->file = get_file(bprm->file);
+	return 0;
+}
+
+static void bprm_free_levels(struct linux_binprm *bprm)
+{
+	struct exec_level *level, *next;
+
+	list_for_each_entry_safe(level, next, &bprm->levels, list) {
+		do_close_execat(level->file);
+		kfree(level->name);
+		kfree(level->interp);
+		kfree(level->arg);
+		kfree(level);
+	}
+}
+
 static void free_bprm(struct linux_binprm *bprm)
 {
 	struct mm_struct *mm = bprm->mm;
@@ -1674,6 +1680,7 @@ static void free_bprm(struct linux_binprm *bprm)
 	kfree(bprm->bpf_interp_arg);
 	kfree(bprm->fdpath);
 	kfree(bprm->commit_data);
+	bprm_free_levels(bprm);
 	kfree(bprm);
 }
 
@@ -1696,6 +1703,7 @@ static struct linux_binprm *alloc_bprm(struct task_struct *task, int fd,
 
 	bprm->task = task;
 	bprm->file = file;
+	INIT_LIST_HEAD(&bprm->levels);
 
 	if (fd == AT_FDCWD || filename->name[0] == '/') {
 		bprm->filename = filename->name;
@@ -1935,31 +1943,27 @@ static int remove_arg_zero(struct linux_binprm *bprm)
  * @keep_argv0: pass the program's own argv[0] on after its name
  *
  * The arguments become @interp, @arg, the name of the program, and the
- * program's arguments, normally without its argv[0].
+ * program's arguments, normally without its argv[0]. This records that for when
+ * there are arguments, which is after the program has been loaded: see
+ * bprm_set_args().
  *
  * Return: 0 on success, a negative error code on failure
  */
 int bprm_run_by(struct linux_binprm *bprm, const char *interp, const char *arg,
 		bool keep_argv0)
 {
-	/* In reverse order, because of how the arguments are stored. */
-	const char *const args[] = { bprm->interp, arg, interp };
-	int i, retval;
+	struct exec_level *level = list_last_entry(&bprm->levels,
+						   struct exec_level, list);
 
-	if (!keep_argv0) {
-		retval = remove_arg_zero(bprm);
-		if (retval)
-			return retval;
+	level->interp = kstrdup(interp, GFP_KERNEL);
+	if (!level->interp)
+		return -ENOMEM;
+	if (arg) {
+		level->arg = kstrdup(arg, GFP_KERNEL);
+		if (!level->arg)
+			return -ENOMEM;
 	}
-
-	for (i = 0; i < ARRAY_SIZE(args); i++) {
-		if (!args[i])
-			continue;
-		retval = copy_string_kernel(args[i], bprm);
-		if (retval < 0)
-			return retval;
-		bprm->argc++;
-	}
+	level->keep_argv0 = keep_argv0;
 	return 0;
 }
 EXPORT_SYMBOL(bprm_run_by);
@@ -1975,10 +1979,10 @@ static int search_binary_handler(struct linux_binprm *bprm)
 	retval = prepare_binprm(bprm);
 	if (retval < 0)
 		return retval;
+	memcpy(list_last_entry(&bprm->levels, struct exec_level, list)->buf,
+	       bprm->buf, BINPRM_BUF_SIZE);
 
-	retval = security_bprm_check(bprm);
-	if (retval)
-		return retval;
+	/* What it has read is checked with the arguments: see bprm_set_args(). */
 
 	read_lock(&binfmt_lock);
 	list_for_each_entry(fmt, &formats, lh) {
@@ -2014,11 +2018,14 @@ static int load_binprm(struct linux_binprm *bprm)
 		if (depth > 5)
 			return -ELOOP;
 
+		ret = bprm_add_level(bprm);
+		if (ret)
+			return ret;
 		ret = search_binary_handler(bprm);
 		if (ret < 0)
 			return ret;
 		if (!bprm->interpreter)
-			return bprm->write_args(bprm);
+			return 0;
 
 		/* A stashed PT_INTERP substitute belonged to the replaced file. */
 		bprm_drop_loader(bprm);
@@ -2040,7 +2047,254 @@ static int load_binprm(struct linux_binprm *bprm)
 	}
 }
 
-static int exec_binprm(struct linux_binprm *bprm)
+/* The arguments of an exec, whose strings are user space's or the kernel's. */
+struct exec_args {
+	struct user_arg_ptr argv, envp;
+	const char *const *kernel_argv, *const *kernel_envp;
+	bool is_kernel;
+};
+
+static int bprm_count_args(struct linux_binprm *bprm,
+			   const struct exec_args *args)
+{
+	int retval;
+
+	retval = args->is_kernel ? count_strings_kernel(args->kernel_argv) :
+				   count(args->argv, MAX_ARG_STRINGS);
+	if (retval < 0)
+		return retval;
+	bprm->argc = retval;
+
+	retval = args->is_kernel ? count_strings_kernel(args->kernel_envp) :
+				   count(args->envp, MAX_ARG_STRINGS);
+	if (retval < 0)
+		return retval;
+	bprm->envc = retval;
+	return 0;
+}
+
+#ifdef CONFIG_STACK_GROWSUP
+static int add_string_sizes(int argc, struct user_arg_ptr argv,
+			    unsigned long *size)
+{
+	while (argc-- > 0) {
+		const char __user *str = get_user_arg_ptr(argv, argc);
+		long len;
+
+		if (IS_ERR(str))
+			return -EFAULT;
+		len = strnlen_user(str, MAX_ARG_STRLEN);
+		if (!len)
+			return -EFAULT;
+		if (len > MAX_ARG_STRLEN)
+			return -E2BIG;
+		*size += len;
+		if (fatal_signal_pending(current))
+			return -ERESTARTNOHAND;
+		cond_resched();
+	}
+	return 0;
+}
+
+/*
+ * The strings are copied from the end, and the stack starts right after them.
+ * So where that is has to be known first: make as much room as they need. If
+ * they grow meanwhile they do not fit, which fails like too many arguments.
+ */
+static int bprm_make_room(struct linux_binprm *bprm,
+			  const struct exec_args *args)
+{
+	unsigned long size = strlen(bprm->filename) + 1 + sizeof(void *) + 1;
+	struct vm_area_struct *vma = bprm->vma;
+	struct exec_level *level;
+	unsigned long end;
+	int i, retval = 0;
+
+	if (args->is_kernel) {
+		for (i = 0; i < bprm->argc; i++)
+			size += strlen(args->kernel_argv[i]) + 1;
+		for (i = 0; i < bprm->envc; i++)
+			size += strlen(args->kernel_envp[i]) + 1;
+	} else {
+		retval = add_string_sizes(bprm->argc, args->argv, &size);
+		if (!retval)
+			retval = add_string_sizes(bprm->envc, args->envp, &size);
+		if (retval)
+			return retval;
+	}
+	list_for_each_entry(level, &bprm->levels, list) {
+		if (!level->interp)
+			continue;
+		size += strlen(level->name) + 1 + strlen(level->interp) + 1;
+		if (level->arg)
+			size += strlen(level->arg) + 1;
+	}
+
+	end = vma->vm_start + PAGE_ALIGN(size);
+	if (end > vma->vm_end) {
+		if (mmap_write_lock_killable(bprm->mm))
+			return -EINTR;
+		retval = expand_stack_locked(vma, end);
+		mmap_write_unlock(bprm->mm);
+		if (retval)
+			return -E2BIG;
+	}
+	bprm->args_end = end;
+	bprm->p = end - sizeof(void *);
+	return 0;
+}
+#else
+static int bprm_make_room(struct linux_binprm *bprm,
+			  const struct exec_args *args)
+{
+	bprm->p = bprm->args_end;
+	return 0;
+}
+#endif
+
+static int bprm_copy_args(struct linux_binprm *bprm,
+			  const struct exec_args *args)
+{
+	int retval;
+
+	retval = bprm_count_args(bprm, args);
+	if (retval)
+		return retval;
+
+	retval = bprm_make_room(bprm, args);
+	if (retval)
+		return retval;
+
+	retval = bprm_stack_limits(bprm);
+	if (retval < 0)
+		return retval;
+
+	retval = copy_string_kernel(bprm->filename, bprm);
+	if (retval < 0)
+		return retval;
+	bprm->exec = bprm->p;
+
+	retval = args->is_kernel ?
+		 copy_strings_kernel(bprm->envc, args->kernel_envp, bprm) :
+		 copy_strings(bprm->envc, args->envp, bprm);
+	if (retval < 0)
+		return retval;
+
+	retval = args->is_kernel ?
+		 copy_strings_kernel(bprm->argc, args->kernel_argv, bprm) :
+		 copy_strings(bprm->argc, args->argv, bprm);
+	if (retval < 0)
+		return retval;
+
+	/*
+	 * When argv is empty, add an empty string ("") as argv[0] to
+	 * ensure confused userspace programs that start processing
+	 * from argv[1] won't end up walking envp. See also
+	 * bprm_stack_limits().
+	 */
+	if (bprm->argc == 0) {
+		retval = copy_string_kernel("", bprm);
+		if (retval < 0)
+			return retval;
+		bprm->argc = 1;
+
+		pr_warn_once("process '%s' launched '%s' with NULL argv: empty string added\n",
+			     current->comm, bprm->filename);
+	}
+
+	return 0;
+}
+
+/* Change the arguments to those with which the file of @level is run. */
+static int bprm_splice_args(struct linux_binprm *bprm,
+			    const struct exec_level *level)
+{
+	/* In reverse order, because of how the arguments are stored. */
+	const char *const args[] = { level->name, level->arg, level->interp };
+	int i, retval;
+
+	if (!level->interp)
+		return 0;
+
+	if (!level->keep_argv0) {
+		retval = remove_arg_zero(bprm);
+		if (retval)
+			return retval;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(args); i++) {
+		if (!args[i])
+			continue;
+		retval = copy_string_kernel(args[i], bprm);
+		if (retval < 0)
+			return retval;
+		bprm->argc++;
+	}
+	return 0;
+}
+
+/*
+ * Let the LSMs check each file with the name and the arguments that it is run
+ * with, and give the program that has been loaded those that it is run with.
+ */
+static int bprm_check_levels(struct linux_binprm *bprm)
+{
+	struct exec_level *last = list_last_entry(&bprm->levels,
+						  struct exec_level, list);
+	struct file *file = bprm->file;
+	const char *interp = bprm->interp;
+	char *buf __free(kfree) = kmemdup(bprm->buf, BINPRM_BUF_SIZE, GFP_KERNEL);
+	struct exec_level *level;
+	int retval = 0;
+
+	if (!buf)
+		return -ENOMEM;
+
+	list_for_each_entry(level, &bprm->levels, list) {
+		bprm->file = level->file;
+		bprm->interp = level == last ? interp : level->name;
+		memcpy(bprm->buf, level->buf, BINPRM_BUF_SIZE);
+
+		retval = security_bprm_check(bprm);
+		if (!retval)
+			retval = bprm_splice_args(bprm, level);
+		if (retval)
+			break;
+	}
+
+	bprm->file = file;
+	bprm->interp = interp;
+	memcpy(bprm->buf, buf, BINPRM_BUF_SIZE);
+	return retval;
+}
+
+/*
+ * Give a program that load_binprm() has loaded its arguments. Nothing may run
+ * it before, as that is also when the LSMs check whether it may be run.
+ */
+static int bprm_set_args(struct linux_binprm *bprm,
+			 const struct exec_args *args)
+{
+	int retval;
+
+	retval = bprm_copy_args(bprm, args);
+	if (retval)
+		return retval;
+
+	retval = bprm_check_levels(bprm);
+	if (retval)
+		return retval;
+
+#ifdef CONFIG_MMU
+	bprm->mm->arg_start = bprm->p;
+#endif
+#ifdef CONFIG_STACK_GROWSUP
+	bprm->p = bprm->args_end;
+#endif
+	return bprm->write_args(bprm);
+}
+
+static int exec_binprm(struct linux_binprm *bprm, const struct exec_args *args)
 {
 	pid_t old_pid, old_vpid;
 	int ret;
@@ -2053,6 +2307,8 @@ static int exec_binprm(struct linux_binprm *bprm)
 
 	/* exec_load() has loaded it already if there is something to commit. */
 	ret = bprm->commit ? 0 : load_binprm(bprm);
+	if (!ret && args)
+		ret = bprm_set_args(bprm, args);
 	if (!ret && bprm->commit)
 		ret = bprm->commit(bprm);
 	if (ret < 0)
@@ -2066,7 +2322,7 @@ static int exec_binprm(struct linux_binprm *bprm)
 }
 
 /* Have current execute the program, once bprm->cred is prepared. */
-static int __bprm_execve(struct linux_binprm *bprm)
+static int __bprm_execve(struct linux_binprm *bprm, const struct exec_args *args)
 {
 	int retval;
 
@@ -2082,7 +2338,7 @@ static int __bprm_execve(struct linux_binprm *bprm)
 			goto out;
 	}
 
-	retval = exec_binprm(bprm);
+	retval = exec_binprm(bprm, args);
 	if (retval < 0)
 		goto out;
 
@@ -2112,7 +2368,7 @@ out:
 	return retval;
 }
 
-static int bprm_execve(struct linux_binprm *bprm)
+static int bprm_execve(struct linux_binprm *bprm, const struct exec_args *args)
 {
 	int retval;
 
@@ -2126,68 +2382,15 @@ static int bprm_execve(struct linux_binprm *bprm)
 	 * where setuid-ness is evaluated.
 	 */
 	check_unsafe_exec(bprm);
-	return __bprm_execve(bprm);
+	return __bprm_execve(bprm, args);
 }
 
 /* Copy the filename, @envp and @argv onto the new stack. */
-static int bprm_copy_args(struct linux_binprm *bprm, struct user_arg_ptr argv,
-			  struct user_arg_ptr envp)
-{
-	int retval;
-
-	retval = count(argv, MAX_ARG_STRINGS);
-	if (retval < 0)
-		return retval;
-	bprm->argc = retval;
-
-	retval = count(envp, MAX_ARG_STRINGS);
-	if (retval < 0)
-		return retval;
-	bprm->envc = retval;
-
-	retval = bprm_stack_limits(bprm);
-	if (retval < 0)
-		return retval;
-
-	retval = copy_string_kernel(bprm->filename, bprm);
-	if (retval < 0)
-		return retval;
-	bprm->exec = bprm->p;
-
-	retval = copy_strings(bprm->envc, envp, bprm);
-	if (retval < 0)
-		return retval;
-
-	retval = copy_strings(bprm->argc, argv, bprm);
-	if (retval < 0)
-		return retval;
-
-	/*
-	 * When argv is empty, add an empty string ("") as argv[0] to
-	 * ensure confused userspace programs that start processing
-	 * from argv[1] won't end up walking envp. See also
-	 * bprm_stack_limits().
-	 */
-	if (bprm->argc == 0) {
-		retval = copy_string_kernel("", bprm);
-		if (retval < 0)
-			return retval;
-		bprm->argc = 1;
-
-		pr_warn_once("process '%s' launched '%s' with NULL argv: empty string added\n",
-			     current->comm, bprm->filename);
-	}
-
-	return 0;
-}
-
 static int do_execveat_common(int fd, struct filename *filename,
 			      struct user_arg_ptr argv,
 			      struct user_arg_ptr envp,
 			      int flags)
 {
-	int retval;
-
 	/*
 	 * We move the actual failure in case of RLIMIT_NPROC excess from
 	 * set*uid() to execve() because too many poorly written programs
@@ -2206,18 +2409,12 @@ static int do_execveat_common(int fd, struct filename *filename,
 	if (IS_ERR(bprm))
 		return PTR_ERR(bprm);
 
-	retval = bprm_copy_args(bprm, argv, envp);
-	if (retval)
-		return retval;
-
-	return bprm_execve(bprm);
+	return bprm_execve(bprm, &(struct exec_args) { .argv = argv, .envp = envp });
 }
 
 int kernel_execve(const char *kernel_filename,
 		  const char *const *argv, const char *const *envp)
 {
-	int retval;
-
 	/* It is non-sense for kernel threads to call execve */
 	if (WARN_ON_ONCE(current->flags & PF_KTHREAD))
 		return -EINVAL;
@@ -2227,36 +2424,12 @@ int kernel_execve(const char *kernel_filename,
 	if (IS_ERR(bprm))
 		return PTR_ERR(bprm);
 
-	retval = count_strings_kernel(argv);
-	if (WARN_ON_ONCE(retval == 0))
+	if (WARN_ON_ONCE(!argv || !argv[0]))
 		return -EINVAL;
-	if (retval < 0)
-		return retval;
-	bprm->argc = retval;
 
-	retval = count_strings_kernel(envp);
-	if (retval < 0)
-		return retval;
-	bprm->envc = retval;
-
-	retval = bprm_stack_limits(bprm);
-	if (retval < 0)
-		return retval;
-
-	retval = copy_string_kernel(bprm->filename, bprm);
-	if (retval < 0)
-		return retval;
-	bprm->exec = bprm->p;
-
-	retval = copy_strings_kernel(bprm->envc, envp, bprm);
-	if (retval < 0)
-		return retval;
-
-	retval = copy_strings_kernel(bprm->argc, argv, bprm);
-	if (retval < 0)
-		return retval;
-
-	return bprm_execve(bprm);
+	return bprm_execve(bprm, &(struct exec_args) {
+		.kernel_argv = argv, .kernel_envp = envp, .is_kernel = true,
+	});
 }
 
 static inline struct user_arg_ptr native_arg(const char __user *const __user *p)
@@ -2294,10 +2467,6 @@ static struct linux_binprm *__exec_load(struct task_struct *task, int fd,
 		bprm->interp = bprm->fdpath;
 	}
 
-	retval = bprm_copy_args(bprm, argv, envp);
-	if (retval)
-		goto err;
-
 	retval = -ENOMEM;
 	bprm->cred = prepare_exec_creds();
 	if (!bprm->cred)
@@ -2307,6 +2476,9 @@ static struct linux_binprm *__exec_load(struct task_struct *task, int fd,
 	retval = security_bprm_creds_for_exec(bprm);
 	if (!retval)
 		retval = load_binprm(bprm);
+	if (!retval)
+		retval = bprm_set_args(bprm, &(struct exec_args) {
+						.argv = argv, .envp = envp });
 	if (retval)
 		goto err;
 
@@ -2400,7 +2572,7 @@ int exec_commit(struct linux_binprm *bprm)
 	 * The credentials were computed for a process nobody could trace. A
 	 * tracer that got here first must not get hold of a setuid program.
 	 */
-	retval = current->ptrace ? -EPERM : __bprm_execve(bprm);
+	retval = current->ptrace ? -EPERM : __bprm_execve(bprm, NULL);
 	free_bprm(bprm);
 	return retval;
 }
