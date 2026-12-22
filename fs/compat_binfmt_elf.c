@@ -141,6 +141,15 @@
 #define	ARCH_SETUP_ADDITIONAL_PAGES COMPAT_ARCH_SETUP_ADDITIONAL_PAGES
 #endif
 
+#ifdef	COMPAT_ARCH_SETUP_ADDITIONAL_PAGES_MM
+#undef	ARCH_SETUP_ADDITIONAL_PAGES_MM
+#define	ARCH_SETUP_ADDITIONAL_PAGES_MM COMPAT_ARCH_SETUP_ADDITIONAL_PAGES_MM
+#elif defined(COMPAT_ARCH_SETUP_ADDITIONAL_PAGES)
+#undef	ARCH_SETUP_ADDITIONAL_PAGES_MM
+#define	ARCH_SETUP_ADDITIONAL_PAGES_MM(bprm, mm, tsk, ex, interpreter) \
+	ARCH_SETUP_ADDITIONAL_PAGES(bprm, ex, interpreter)
+#endif
+
 #ifdef	compat_elf_read_implies_exec
 #undef	elf_read_implies_exec
 #define	elf_read_implies_exec compat_elf_read_implies_exec

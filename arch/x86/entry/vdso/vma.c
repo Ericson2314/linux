@@ -74,11 +74,11 @@ static void vdso_fix_landing(const struct vdso_image *image,
 }
 
 #ifdef CONFIG_FUTEX_ROBUST_UNLOCK
-static void vdso_futex_robust_unlock_update_ips(void)
+static void vdso_futex_robust_unlock_update_ips(struct mm_struct *mm)
 {
-	const struct vdso_image *image = current->mm->context.vdso_image;
-	unsigned long vdso = (unsigned long) current->mm->context.vdso;
-	struct futex_mm_data *fd = &current->mm->futex;
+	const struct vdso_image *image = mm->context.vdso_image;
+	unsigned long vdso = (unsigned long) mm->context.vdso;
+	struct futex_mm_data *fd = &mm->futex;
 	unsigned int idx = 0;
 
 	futex_reset_cs_ranges(fd);
@@ -95,7 +95,7 @@ static void vdso_futex_robust_unlock_update_ips(void)
 #endif /* CONFIG_X86_32 || CONFIG_COMPAT */
 }
 #else
-static inline void vdso_futex_robust_unlock_update_ips(void) { }
+static inline void vdso_futex_robust_unlock_update_ips(struct mm_struct *mm) { }
 #endif
 
 static int vdso_mremap(const struct vm_special_mapping *sm,
@@ -105,7 +105,7 @@ static int vdso_mremap(const struct vm_special_mapping *sm,
 
 	vdso_fix_landing(image, new_vma);
 	current->mm->context.vdso = (void __user *)new_vma->vm_start;
-	vdso_futex_robust_unlock_update_ips();
+	vdso_futex_robust_unlock_update_ips(current->mm);
 
 	return 0;
 }
@@ -148,13 +148,15 @@ static const struct vm_special_mapping vvar_vclock_mapping = {
 };
 
 /*
- * Add vdso and vvar mappings to current process.
+ * Add vdso and vvar mappings to an address space.
+ * @mm             - the address space
+ * @tsk            - the task it is for
  * @image          - blob to map
  * @addr           - request a specific address (zero to map at free addr)
  */
-static int map_vdso(const struct vdso_image *image, unsigned long addr)
+static int map_vdso(struct mm_struct *mm, struct task_struct *tsk,
+		    const struct vdso_image *image, unsigned long addr)
 {
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma;
 	unsigned long text_start;
 	int ret = 0;
@@ -162,8 +164,9 @@ static int map_vdso(const struct vdso_image *image, unsigned long addr)
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
 
-	addr = get_unmapped_area(NULL, addr,
-				 image->size + __VDSO_PAGES * PAGE_SIZE, 0, 0);
+	addr = __get_unmapped_area(NULL, mm, tsk, addr,
+				   image->size + __VDSO_PAGES * PAGE_SIZE, 0, 0,
+				   EMPTY_VMA_FLAGS);
 	if (IS_ERR_VALUE(addr)) {
 		ret = addr;
 		goto up_fail;
@@ -208,10 +211,10 @@ static int map_vdso(const struct vdso_image *image, unsigned long addr)
 		goto up_fail;
 	}
 
-	current->mm->context.vdso = (void __user *)text_start;
-	current->mm->context.vdso_image = image;
+	mm->context.vdso = (void __user *)text_start;
+	mm->context.vdso_image = image;
 
-	vdso_futex_robust_unlock_update_ips();
+	vdso_futex_robust_unlock_update_ips(mm);
 
 up_fail:
 	mmap_write_unlock(mm);
@@ -242,43 +245,61 @@ int map_vdso_once(const struct vdso_image *image, unsigned long addr)
 	}
 	mmap_write_unlock(mm);
 
-	return map_vdso(image, addr);
+	return map_vdso(current->mm, current, image, addr);
 }
 
-static int load_vdso32(void)
+static int load_vdso32(struct mm_struct *mm, struct task_struct *tsk)
 {
 	if (vdso32_enabled != 1)  /* Other values all mean "disabled" */
 		return 0;
 
-	return map_vdso(&vdso32_image, 0);
+	return map_vdso(mm, tsk, &vdso32_image, 0);
 }
 
-int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+/* Map the vdso of the program exec is loading into @mm for @tsk. */
+int arch_setup_additional_pages_mm(struct linux_binprm *bprm,
+				   struct mm_struct *mm,
+				   struct task_struct *tsk, int uses_interp)
 {
 	if (IS_ENABLED(CONFIG_X86_64)) {
 		if (!vdso64_enabled)
 			return 0;
 
-		return map_vdso(&vdso64_image, 0);
+		return map_vdso(mm, tsk, &vdso64_image, 0);
 	}
 
-	return load_vdso32();
+	return load_vdso32(mm, tsk);
+}
+
+int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+{
+	return arch_setup_additional_pages_mm(bprm, current->mm, current,
+					      uses_interp);
 }
 
 #ifdef CONFIG_COMPAT
-int compat_arch_setup_additional_pages(struct linux_binprm *bprm,
-				       int uses_interp, bool x32)
+int compat_arch_setup_additional_pages_mm(struct linux_binprm *bprm,
+					  struct mm_struct *mm,
+					  struct task_struct *tsk,
+					  int uses_interp, bool x32)
 {
 	if (IS_ENABLED(CONFIG_X86_X32_ABI) && x32) {
 		if (!vdso64_enabled)
 			return 0;
-		return map_vdso(&vdsox32_image, 0);
+		return map_vdso(mm, tsk, &vdsox32_image, 0);
 	}
 
 	if (IS_ENABLED(CONFIG_IA32_EMULATION))
-		return load_vdso32();
+		return load_vdso32(mm, tsk);
 
 	return 0;
+}
+
+int compat_arch_setup_additional_pages(struct linux_binprm *bprm,
+				       int uses_interp, bool x32)
+{
+	return compat_arch_setup_additional_pages_mm(bprm, current->mm, current,
+						     uses_interp, x32);
 }
 #endif
 
