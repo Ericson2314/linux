@@ -3326,12 +3326,33 @@ static int do_loopback(const struct path *path, const char *old_name,
 	return err;
 }
 
+/* The user namespace that @ufd refers to, with a reference. */
+struct user_namespace *get_user_ns_by_fd(int ufd)
+{
+	struct ns_common *ns;
+
+	CLASS(fd, f)(ufd);
+	if (fd_empty(f))
+		return ERR_PTR(-EBADF);
+
+	if (!proc_ns_file(fd_file(f)))
+		return ERR_PTR(-EINVAL);
+
+	ns = get_proc_ns(file_inode(fd_file(f)));
+	if (ns->ns_type != CLONE_NEWUSER)
+		return ERR_PTR(-EINVAL);
+
+	return get_user_ns(container_of(ns, struct user_namespace, ns));
+}
+
 static struct mnt_namespace *get_detached_copy(const struct path *path,
 					       unsigned int flags,
 					       struct user_namespace *user_ns)
 {
-	struct mnt_namespace *ns, *src_mnt_ns;
+	struct mnt_namespace *ns, *src_mnt_ns = NULL;
+	unsigned int copy_flags = 0;
 	struct mount *mnt, *p;
+	bool foreign;
 
 	ns = alloc_mnt_ns(user_ns, MNT_NS_ANON);
 	if (IS_ERR(ns))
@@ -3352,11 +3373,31 @@ static struct mnt_namespace *get_detached_copy(const struct path *path,
 			ns->seq_origin = src_mnt_ns->ns.ns_id;
 	}
 
-	mnt = __do_loopback(path, (flags & AT_RECURSIVE),
-			    (flags & OPEN_TREE_DROP_MNTNS_MOUNTS) ? 0 : CL_COPY_MNT_NS_FILE);
+	if (!(flags & OPEN_TREE_DROP_MNTNS_MOUNTS))
+		copy_flags |= CL_COPY_MNT_NS_FILE;
+
+	/*
+	 * If the copy is for another user namespace than what it is made from,
+	 * it is like the one unshare() makes for a new user namespace. It does
+	 * not propagate back, and it shows nothing that was covered.
+	 */
+	foreign = !src_mnt_ns || src_mnt_ns->user_ns != user_ns;
+	if (foreign)
+		copy_flags |= CL_SLAVE | CL_COPY_UNBINDABLE;
+
+	if (foreign && !(flags & AT_RECURSIVE) &&
+	    __has_children(real_mount(path->mnt), path->dentry))
+		mnt = ERR_PTR(-EINVAL);
+	else
+		mnt = __do_loopback(path, flags & AT_RECURSIVE, copy_flags);
 	if (IS_ERR(mnt)) {
 		emptied_ns = ns;
 		return ERR_CAST(mnt);
+	}
+
+	if (foreign) {
+		guard(mount_writer)();
+		lock_mnt_tree(mnt);
 	}
 
 	for (p = mnt; p; p = next_mnt(p, mnt)) {
@@ -3497,11 +3538,12 @@ static struct file *open_new_namespace(struct path *path,
 	return open_namespace_file(to_ns_common(new_ns));
 }
 
-static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned int flags)
+static struct file *vfs_open_tree(int dfd, const char __user *filename,
+				  unsigned int flags, int userns_fd)
 {
 	int ret;
 	struct path path __free(path_put) = {};
-	struct user_namespace *user_ns = NULL;
+	struct user_namespace *user_ns __free(put_user_ns) = NULL;
 	int lookup_flags = LOOKUP_AUTOMOUNT | LOOKUP_FOLLOW;
 
 	BUILD_BUG_ON(OPEN_TREE_CLOEXEC != O_CLOEXEC);
@@ -3509,7 +3551,7 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 	if (flags & ~(AT_EMPTY_PATH | AT_NO_AUTOMOUNT | AT_RECURSIVE |
 		      AT_SYMLINK_NOFOLLOW | OPEN_TREE_CLONE |
 		      OPEN_TREE_CLOEXEC | OPEN_TREE_NAMESPACE |
-		      OPEN_TREE_DROP_MNTNS_MOUNTS))
+		      OPEN_TREE_DROP_MNTNS_MOUNTS | OPEN_TREE_USERNS))
 		return ERR_PTR(-EINVAL);
 
 	/*
@@ -3529,6 +3571,10 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 	if (hweight32(flags & (OPEN_TREE_CLONE | OPEN_TREE_NAMESPACE)) > 1)
 		return ERR_PTR(-EINVAL);
 
+	if ((flags & OPEN_TREE_USERNS) &&
+	    !(flags & (OPEN_TREE_CLONE | OPEN_TREE_NAMESPACE)))
+		return ERR_PTR(-EINVAL);
+
 	if (flags & AT_NO_AUTOMOUNT)
 		lookup_flags &= ~LOOKUP_AUTOMOUNT;
 	if (flags & AT_SYMLINK_NOFOLLOW)
@@ -3544,8 +3590,14 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 
 		if (!mnt_ns)
 			return ERR_PTR(-EPERM);
-		user_ns = (flags & OPEN_TREE_NAMESPACE) ? current_user_ns() :
-							  mnt_ns->user_ns;
+		if (flags & OPEN_TREE_USERNS)
+			user_ns = get_user_ns_by_fd(userns_fd);
+		else if (flags & OPEN_TREE_NAMESPACE)
+			user_ns = get_user_ns(current_user_ns());
+		else
+			user_ns = get_user_ns(mnt_ns->user_ns);
+		if (IS_ERR(user_ns))
+			return ERR_CAST(user_ns);
 		if (!ns_capable(user_ns, CAP_SYS_ADMIN))
 			return ERR_PTR(-EPERM);
 	}
@@ -3565,9 +3617,10 @@ static struct file *vfs_open_tree(int dfd, const char __user *filename, unsigned
 	return dentry_open(&path, O_PATH, current_cred());
 }
 
-SYSCALL_DEFINE3(open_tree, int, dfd, const char __user *, filename, unsigned, flags)
+SYSCALL_DEFINE4(open_tree, int, dfd, const char __user *, filename, unsigned, flags,
+		int, userns_fd)
 {
-	return FD_ADD(flags, vfs_open_tree(dfd, filename, flags));
+	return FD_ADD(flags, vfs_open_tree(dfd, filename, flags, userns_fd));
 }
 
 /*
@@ -3975,6 +4028,20 @@ static inline bool may_use_mount(struct mount *mnt)
 	return check_anonymous_mnt(mnt);
 }
 
+/*
+ * May the caller attach @old to @parent without privileges over its mount
+ * namespace? It may if both are in detached trees, and it has privileges over
+ * the owners of these.
+ */
+static bool may_move_detached(struct mount *old, struct mount *parent)
+{
+	return current->nsproxy->mnt_ns &&
+	       anon_ns_root(old) &&
+	       is_mounted(&parent->mnt) && is_anon_ns(parent->mnt_ns) &&
+	       ns_capable(old->mnt_ns->user_ns, CAP_SYS_ADMIN) &&
+	       ns_capable(parent->mnt_ns->user_ns, CAP_SYS_ADMIN);
+}
+
 static int do_move_mount(const struct path *old_path,
 			 const struct path *new_path,
 			 enum mnt_tree_flags_t flags)
@@ -3992,6 +4059,9 @@ static int do_move_mount(const struct path *old_path,
 	LOCK_MOUNT_MAYBE_BENEATH(mp, new_path, beneath);
 	if (IS_ERR(mp.parent))
 		return PTR_ERR(mp.parent);
+
+	if (!may_mount() && !may_move_detached(old, mp.parent))
+		return -EPERM;
 
 	if (check_mnt(old)) {
 		/* if the source is in our namespace... */
@@ -4999,7 +5069,10 @@ SYSCALL_DEFINE5(move_mount,
 	enum mnt_tree_flags_t mflags = 0;
 	int ret = 0;
 
-	if (!may_mount())
+	/* do_move_mount() checks whether these are detached trees. */
+	if (!may_mount() &&
+	    (!current->nsproxy->mnt_ns ||
+	     (flags & (MOVE_MOUNT_SET_GROUP | MOVE_MOUNT_BENEATH))))
 		return -EPERM;
 
 	if (flags & ~MOVE_MOUNT__MASK)
@@ -5340,6 +5413,23 @@ static void mount_setattr_commit(struct mount_kattr *kattr, struct mount *mnt)
 	touch_mnt_namespace(mnt->mnt_ns);
 }
 
+/*
+ * May the caller change the mount properties of @mnt? With privileges over its
+ * mount namespace it may do so there and for the root of a detached tree.
+ * Otherwise it takes privileges over the owner of the detached tree.
+ */
+static int may_set_mount_attr(const struct mount *mnt)
+{
+	bool detached = anon_ns_root(mnt);
+
+	if (may_mount())
+		return detached || check_mnt(mnt) ? 0 : -EINVAL;
+	if (detached && current->nsproxy->mnt_ns &&
+	    ns_capable(mnt->mnt_ns->user_ns, CAP_SYS_ADMIN))
+		return 0;
+	return -EPERM;
+}
+
 static int do_mount_setattr(const struct path *path, struct mount_kattr *kattr)
 {
 	struct mount *mnt = real_mount(path->mnt);
@@ -5364,9 +5454,10 @@ static int do_mount_setattr(const struct path *path, struct mount_kattr *kattr)
 		 */
 		namespace_lock();
 		/* invent_group_ids() walks the tree, only walk a mounted one */
-		if (!anon_ns_root(mnt) && !check_mnt(mnt)) {
+		err = may_set_mount_attr(mnt);
+		if (err) {
 			namespace_unlock();
-			return -EINVAL;
+			return err;
 		}
 		if (kattr->propagation == MS_SHARED) {
 			err = invent_group_ids(mnt, kattr->kflags & MOUNT_KATTR_RECURSE);
@@ -5377,11 +5468,11 @@ static int do_mount_setattr(const struct path *path, struct mount_kattr *kattr)
 		}
 	}
 
-	err = -EINVAL;
 	lock_mount_hash();
 
 	/* Checked under namespace_sem already if the propagation changes. */
-	if (!anon_ns_root(mnt) && !check_mnt(mnt))
+	err = may_set_mount_attr(mnt);
+	if (err)
 		goto out;
 
 	/*
@@ -5403,25 +5494,6 @@ out:
 	}
 
 	return err;
-}
-
-/* The user namespace that @ufd refers to, with a reference. */
-static struct user_namespace *get_user_ns_by_fd(int ufd)
-{
-	struct ns_common *ns;
-
-	CLASS(fd, f)(ufd);
-	if (fd_empty(f))
-		return ERR_PTR(-EBADF);
-
-	if (!proc_ns_file(fd_file(f)))
-		return ERR_PTR(-EINVAL);
-
-	ns = get_proc_ns(file_inode(fd_file(f)));
-	if (ns->ns_type != CLONE_NEWUSER)
-		return ERR_PTR(-EINVAL);
-
-	return get_user_ns(container_of(ns, struct user_namespace, ns));
 }
 
 static int build_mount_idmapped(const struct mount_attr *attr, size_t usize,
@@ -5553,7 +5625,8 @@ static int wants_mount_setattr(struct mount_attr __user *uattr, size_t usize,
 	if (unlikely(usize < MOUNT_ATTR_SIZE_VER0))
 		return -EINVAL;
 
-	if (!may_mount())
+	/* do_mount_setattr() checks the privileges, they depend on the mount. */
+	if (!current->nsproxy->mnt_ns)
 		return -EPERM;
 
 	ret = copy_struct_from_user(&attr, sizeof(attr), uattr, usize);
@@ -5564,7 +5637,7 @@ static int wants_mount_setattr(struct mount_attr __user *uattr, size_t usize,
 	if (attr.attr_set == 0 &&
 	    attr.attr_clr == 0 &&
 	    attr.propagation == 0)
-		return 0; /* Tell caller to not bother. */
+		return may_mount() ? 0 : -EPERM; /* Tell caller to not bother. */
 
 	ret = build_mount_kattr(&attr, usize, kattr);
 	if (ret < 0)
@@ -5621,7 +5694,11 @@ SYSCALL_DEFINE5(open_tree_attr, int, dfd, const char __user *, filename,
 	if (!uattr && usize)
 		return -EINVAL;
 
-	FD_PREPARE(fdf, flags, vfs_open_tree(dfd, filename, flags));
+	/* There is no argument left for it. */
+	if (flags & OPEN_TREE_USERNS)
+		return -EINVAL;
+
+	FD_PREPARE(fdf, flags, vfs_open_tree(dfd, filename, flags, -1));
 	if (fdf->fd < 0)
 		return fdf->fd;
 

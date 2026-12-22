@@ -276,4 +276,7 @@ static inline struct ns_common *ns_get_owner(struct ns_common *ns)
 }
 #endif
 
+DEFINE_FREE(put_user_ns, struct user_namespace *,
+	    if (!IS_ERR_OR_NULL(_T)) put_user_ns(_T))
+
 #endif /* _LINUX_USER_H */
