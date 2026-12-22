@@ -69,7 +69,7 @@ struct pidfd_config_dir {
 struct pidfd_config_ns {
 	uint64_t type;
 	uint32_t mode;
-	uint32_t __reserved;
+	int32_t fd;
 };
 
 struct pidfd_config_ids {
@@ -126,6 +126,14 @@ struct pidfd_config_personality {
 	uint32_t persona;
 	uint32_t __reserved;
 };
+#endif
+
+#ifndef PIDFD_NS_FD
+#define PIDFD_NS_FD	3
+#endif
+
+#ifndef OPEN_TREE_NAMESPACE
+#define OPEN_TREE_NAMESPACE	(1 << 1)
 #endif
 
 #ifndef PIDFD_CONFIG_SET_ID_MAP
@@ -1401,6 +1409,104 @@ TEST(embryo_new_user_namespace_unprivileged)
 	ASSERT_EQ(waitpid(pid, &status, 0), pid);
 	ASSERT_TRUE(WIFEXITED(status));
 	EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+static int join_ns(int b, uint64_t type, int fd)
+{
+	struct pidfd_config_ns arg = {
+		.type = type, .mode = PIDFD_NS_FD, .fd = fd,
+	};
+
+	return sys_pidfd_config(b, PIDFD_CONFIG_SET_NS, &arg, sizeof(arg));
+}
+
+/* Give a second process the namespaces that were set up for a first. */
+TEST(embryo_join_namespaces)
+{
+	static const uint64_t types[] = {
+		CLONE_NEWUTS, CLONE_NEWIPC, CLONE_NEWNET, CLONE_NEWCGROUP,
+		CLONE_NEWPID, CLONE_NEWTIME,
+	};
+	struct pidfd_config_ns get = {};
+	char out[128];
+	size_t i;
+	int a, b, c, fd, pipefd[2];
+
+	a = embryo_new();
+	b = embryo_new();
+	ASSERT_GE(a, 0);
+	ASSERT_GE(b, 0);
+	ASSERT_EQ(join_ns(b, CLONE_NEWUTS, -1), -1);
+	ASSERT_EQ(errno, EBADF);
+	fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+	ASSERT_EQ(join_ns(b, CLONE_NEWUTS, fd), -1);
+	ASSERT_EQ(errno, EINVAL);
+	close(fd);
+	for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+		ASSERT_EQ(set_ns(a, types[i], PIDFD_NS_NEW), 0);
+		get.type = types[i];
+		fd = sys_pidfd_config(a, PIDFD_CONFIG_GET_NS_FD, &get, sizeof(get));
+		ASSERT_GE(fd, 0);
+		/* It has to be of the type that is asked for. */
+		ASSERT_EQ(join_ns(b, CLONE_NEWUSER, fd), -1);
+		ASSERT_EQ(errno, EINVAL);
+		ASSERT_EQ(join_ns(b, types[i], fd), 0);
+		ASSERT_EQ(join_ns(b, types[i], fd), -1);
+		ASSERT_EQ(errno, EBUSY);
+		close(fd);
+	}
+	for (i = 0; i < 2; i++) {
+		int e = i ? b : a;
+
+		ASSERT_EQ(set_ns(e, CLONE_NEWUSER, PIDFD_NS_SHARE), 0);
+		ASSERT_EQ(set_ns(e, CLONE_NEWNS, PIDFD_NS_SHARE), 0);
+		ASSERT_EQ(set_dir(e, PIDFD_CONFIG_SET_ROOT, AT_FDCWD), 0);
+		ASSERT_EQ(set_dir(e, PIDFD_CONFIG_SET_CWD, AT_FDCWD), 0);
+	}
+	/*
+	 * The first to start is the init process of the pid namespace, so
+	 * they have to overlap: it waits for the second to change the hostname.
+	 */
+	ASSERT_EQ(pipe2(pipefd, O_CLOEXEC), 0);
+	ASSERT_EQ(set_fd(a, pipefd[1], STDOUT_FILENO), 0);
+	close(pipefd[1]);
+	c = run_sh(a, "until test $(hostname) = joined; do sleep 0.1; done; hostname");
+	ASSERT_GE(c, 0);
+	ASSERT_EQ(run_capture(b, "hostname joined; echo $$", out, sizeof(out)), 0);
+	EXPECT_STREQ(out, "2");
+	read_all(pipefd[0], out, sizeof(out));
+	EXPECT_STREQ(out, "joined");
+	EXPECT_EQ(wait_pidfd(c), 0);
+	close(pipefd[0]);
+	close(c);
+	close(a);
+	close(b);
+}
+
+/* A mount namespace made from a directory, for a process that needs one. */
+TEST(embryo_join_mount_namespace)
+{
+	char out[128];
+	int b, fd;
+
+	fd = syscall(__NR_open_tree, AT_FDCWD, "/",
+		     OPEN_TREE_NAMESPACE | AT_RECURSIVE | O_CLOEXEC);
+	if (fd < 0)
+		SKIP(return, "no OPEN_TREE_NAMESPACE");
+	b = embryo_new();
+	ASSERT_GE(b, 0);
+	ASSERT_EQ(join_ns(b, CLONE_NEWNS, fd), 0);
+	/* With a user namespace, as that may then have its own mounts. */
+	ASSERT_EQ(set_ns(b, CLONE_NEWUSER, PIDFD_NS_NEW), 0);
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_UID, 0, 0, 0, 1), 0);
+	ASSERT_EQ(set_id_map(b, PIDFD_ID_MAP_GID, 0, 0, 0, 1), 0);
+	ASSERT_EQ(share_ns_except(b, CLONE_NEWUSER), 0);
+	/* It has mounts, but may only change them in a namespace of its own. */
+	ASSERT_EQ(run_capture(b, "grep -q . /proc/self/mounts && ! mount -t tmpfs none /tmp 2>/dev/null && unshare -Urm mount -t tmpfs none /tmp && echo fine",
+			      out, sizeof(out)), 0);
+	EXPECT_STREQ(out, "fine");
+	close(fd);
+	close(b);
 }
 
 static int set_cgroup(int b, int fd)
