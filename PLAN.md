@@ -71,13 +71,18 @@ Nix: the Linux embryo work is branch `linux-embryo`
   are set by a thread that enters the new namespaces, and the builder is
   rooted in the tree, in no mount namespace. A path added by recursive Nix
   is mounted into the tree directly.
-- The old fork path remains for uid ranges (the builder mounts things, so
-  it needs a mount namespace), builtin builders, and kernels without embryos.
+- The old way, a forked child that sets itself up and reports through the
+  log, is only the fallback for kernels without embryos.
+- Builtin builders are our own code, so they are forked copies of Nix. The
+  sandbox is set up beforehand and a thread that has entered it forks; the
+  child just joins the user namespace and drops its privileges.
+- With `recursive-nix` and a mount namespace, the detached tree is shared, so
+  that paths mounted in it later appear in the namespace made from it.
 - In no mount namespace, `/proc/self/mounts` is empty and the builder
   cannot create user namespaces. That stays the default; derivations that
   need more opt in with the `mount-namespace` system feature. Their tree
-  becomes a mount namespace
-  (`OPEN_TREE_NAMESPACE`) that the embryo joins (`PIDFD_NS_FD`).
+  becomes a mount namespace (`OPEN_TREE_NAMESPACE`) that the embryo joins
+  (`PIDFD_NS_FD`). `uid-range` builds and builtin builders get one as well.
 - Nix without root sets sandboxes up from the outside in the same way, with
   what phase 3 adds. There is no helper process.
 - Remaining forks have no exec: builtin builders, `killUser()`, and the
