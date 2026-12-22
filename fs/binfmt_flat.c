@@ -92,6 +92,17 @@ struct lib_info {
 
 static int load_flat_binary(struct linux_binprm *);
 
+/* Access the memory of the program being loaded, which is not current's. */
+#define flat_get(mm, val, ptr)						\
+	(access_remote_vm(mm, (unsigned long)(ptr), &(val), sizeof(val),	\
+			  FOLL_FORCE) == sizeof(val) ? 0 : -EFAULT)
+#define flat_put(mm, val, ptr)						\
+({									\
+	typeof(*(ptr)) __val = (__force typeof(*(ptr)))(val);		\
+									\
+	exec_copy_to_mm(mm, (unsigned long)(ptr), &__val, sizeof(__val));	\
+})
+
 static struct linux_binfmt flat_format = {
 	.module		= THIS_MODULE,
 	.load_binary	= load_flat_binary,
@@ -107,12 +118,13 @@ static struct linux_binfmt flat_format = {
 
 static int create_flat_tables(struct linux_binprm *bprm, unsigned long arg_start)
 {
+	struct mm_struct *mm = bprm->mm;
 	char __user *p;
 	unsigned long __user *sp;
 	long i, len;
 
 	p = (char __user *)arg_start;
-	sp = (unsigned long __user *)current->mm->start_stack;
+	sp = (unsigned long __user *)mm->start_stack;
 
 	sp -= bprm->envc + 1;
 	sp -= bprm->argc + 1;
@@ -120,44 +132,44 @@ static int create_flat_tables(struct linux_binprm *bprm, unsigned long arg_start
 		sp -= 2; /* argvp + envp */
 	sp -= 1;  /* &argc */
 
-	current->mm->start_stack = (unsigned long)sp & -FLAT_STACK_ALIGN;
-	sp = (unsigned long __user *)current->mm->start_stack;
+	mm->start_stack = (unsigned long)sp & -FLAT_STACK_ALIGN;
+	sp = (unsigned long __user *)mm->start_stack;
 
-	if (put_user(bprm->argc, sp++))
+	if (flat_put(mm, bprm->argc, sp++))
 		return -EFAULT;
 	if (IS_ENABLED(CONFIG_BINFMT_FLAT_ARGVP_ENVP_ON_STACK)) {
 		unsigned long argv, envp;
 		argv = (unsigned long)(sp + 2);
 		envp = (unsigned long)(sp + 2 + bprm->argc + 1);
-		if (put_user(argv, sp++) || put_user(envp, sp++))
+		if (flat_put(mm, argv, sp++) || flat_put(mm, envp, sp++))
 			return -EFAULT;
 	}
 
-	current->mm->arg_start = (unsigned long)p;
+	mm->arg_start = (unsigned long)p;
 	for (i = bprm->argc; i > 0; i--) {
-		if (put_user((unsigned long)p, sp++))
+		if (flat_put(mm, (unsigned long)p, sp++))
 			return -EFAULT;
-		len = strnlen_user(p, MAX_ARG_STRLEN);
+		len = exec_strnlen_mm(mm, (unsigned long)p, MAX_ARG_STRLEN);
 		if (!len || len > MAX_ARG_STRLEN)
 			return -EINVAL;
 		p += len;
 	}
-	if (put_user(0, sp++))
+	if (flat_put(mm, 0, sp++))
 		return -EFAULT;
-	current->mm->arg_end = (unsigned long)p;
+	mm->arg_end = (unsigned long)p;
 
-	current->mm->env_start = (unsigned long) p;
+	mm->env_start = (unsigned long) p;
 	for (i = bprm->envc; i > 0; i--) {
-		if (put_user((unsigned long)p, sp++))
+		if (flat_put(mm, (unsigned long)p, sp++))
 			return -EFAULT;
-		len = strnlen_user(p, MAX_ARG_STRLEN);
+		len = exec_strnlen_mm(mm, (unsigned long)p, MAX_ARG_STRLEN);
 		if (!len || len > MAX_ARG_STRLEN)
 			return -EINVAL;
 		p += len;
 	}
-	if (put_user(0, sp++))
+	if (flat_put(mm, 0, sp++))
 		return -EFAULT;
-	current->mm->env_end = (unsigned long)p;
+	mm->env_end = (unsigned long)p;
 
 	return 0;
 }
@@ -329,16 +341,14 @@ calc_reloc(unsigned long r, struct lib_info *p)
 	return addr;
 
 failed:
-	pr_cont(", killing %s!\n", current->comm);
-	send_sig(SIGSEGV, current, 0);
-
+	pr_cont("\n");
 	return RELOC_FAILED;
 }
 
 /****************************************************************************/
 
 #ifdef CONFIG_BINFMT_FLAT_OLD
-static void old_reloc(unsigned long rl)
+static void old_reloc(struct mm_struct *mm, unsigned long rl)
 {
 	static const char *segment[] = { "TEXT", "DATA", "BSS", "*UNKNOWN*" };
 	flat_v2_reloc_t	r;
@@ -347,11 +357,12 @@ static void old_reloc(unsigned long rl)
 
 	r.value = rl;
 #if defined(CONFIG_COLDFIRE)
-	ptr = (unsigned long __user *)(current->mm->start_code + r.reloc.offset);
+	ptr = (unsigned long __user *)(mm->start_code + r.reloc.offset);
 #else
-	ptr = (unsigned long __user *)(current->mm->start_data + r.reloc.offset);
+	ptr = (unsigned long __user *)(mm->start_data + r.reloc.offset);
 #endif
-	get_user(val, ptr);
+	if (flat_get(mm, val, ptr))
+		return;
 
 	pr_debug("Relocation of variable at DATASEG+%x "
 		 "(address %p, currently %lx) into segment %s\n",
@@ -359,19 +370,19 @@ static void old_reloc(unsigned long rl)
 
 	switch (r.reloc.type) {
 	case OLD_FLAT_RELOC_TYPE_TEXT:
-		val += current->mm->start_code;
+		val += mm->start_code;
 		break;
 	case OLD_FLAT_RELOC_TYPE_DATA:
-		val += current->mm->start_data;
+		val += mm->start_data;
 		break;
 	case OLD_FLAT_RELOC_TYPE_BSS:
-		val += current->mm->end_data;
+		val += mm->end_data;
 		break;
 	default:
 		pr_err("Unknown relocation type=%x\n", r.reloc.type);
 		break;
 	}
-	put_user(val, ptr);
+	flat_put(mm, val, ptr);
 
 	pr_debug("Relocation became %lx\n", val);
 }
@@ -379,7 +390,7 @@ static void old_reloc(unsigned long rl)
 
 /****************************************************************************/
 
-static inline u32 __user *skip_got_header(u32 __user *rp)
+static inline u32 __user *skip_got_header(struct mm_struct *mm, u32 __user *rp)
 {
 	if (IS_ENABLED(CONFIG_RISCV)) {
 		/*
@@ -390,9 +401,9 @@ static inline u32 __user *skip_got_header(u32 __user *rp)
 		 */
 		u32 rp_val0, rp_val1;
 
-		if (get_user(rp_val0, rp))
+		if (flat_get(mm, rp_val0, rp))
 			return rp;
-		if (get_user(rp_val1, rp + 1))
+		if (flat_get(mm, rp_val1, rp + 1))
 			return rp;
 
 		if (rp_val0 == 0xffffffff && rp_val1 == 0xffffffff)
@@ -406,6 +417,8 @@ static inline u32 __user *skip_got_header(u32 __user *rp)
 static int load_flat_file(struct linux_binprm *bprm,
 		struct lib_info *libinfo, unsigned long *extra_stack)
 {
+	struct task_struct *tsk = bprm->task;
+	struct mm_struct *mm = bprm->mm;
 	struct flat_hdr *hdr;
 	unsigned long textpos, datapos, realdatastart;
 	u32 text_len, data_len, bss_len, stack_len, full_data, flags;
@@ -497,7 +510,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 	 * size limits imposed on them by creating programs with large
 	 * arrays in the data or bss.
 	 */
-	rlim = rlimit(RLIMIT_DATA);
+	rlim = task_rlimit(tsk, RLIMIT_DATA);
 	if (rlim >= RLIM_INFINITY)
 		rlim = ~0;
 	if (data_len + bss_len > rlim) {
@@ -505,14 +518,14 @@ static int load_flat_file(struct linux_binprm *bprm,
 		goto err;
 	}
 
-	/* Flush all traces of the currently running executable */
-	ret = begin_new_exec(bprm);
-	if (ret)
-		goto err;
-
-	/* OK, This is the point of no return */
-	set_personality(PER_LINUX_32BIT);
-	setup_new_exec(bprm);
+	/*
+	 * Load the program into mm while current is untouched, so that a
+	 * failure is returned to the caller, as the ELF loader does.
+	 */
+	mm->exec_personality = PER_LINUX_32BIT;
+	mm->exec_randomize = false;
+	mm->task_size = TASK_SIZE;
+	exec_stage_layout(bprm, tsk);
 
 	/*
 	 * calculate the extra space we need to map in
@@ -532,7 +545,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 		 */
 		pr_debug("ROM mapping of file (we hope)\n");
 
-		textpos = vm_mmap(bprm->file, 0, text_len, PROT_READ|PROT_EXEC,
+		textpos = vm_mmap_mm(mm, tsk, bprm->file, 0, text_len, PROT_READ|PROT_EXEC,
 				  MAP_PRIVATE, 0);
 		if (!textpos || IS_ERR_VALUE(textpos)) {
 			ret = textpos;
@@ -545,7 +558,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 		len = data_len + extra +
 			DATA_START_OFFSET_WORDS * sizeof(unsigned long);
 		len = PAGE_ALIGN(len);
-		realdatastart = vm_mmap(NULL, 0, len,
+		realdatastart = vm_mmap_mm(mm, tsk, NULL, 0, len,
 			PROT_READ|PROT_WRITE|PROT_EXEC, MAP_PRIVATE, 0);
 
 		if (realdatastart == 0 || IS_ERR_VALUE(realdatastart)) {
@@ -554,7 +567,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 				ret = -ENOMEM;
 			pr_err("Unable to allocate RAM for process data, "
 			       "errno %d\n", ret);
-			vm_munmap(textpos, text_len);
+			vm_munmap_mm(mm, textpos, text_len);
 			goto err;
 		}
 		datapos = ALIGN(realdatastart +
@@ -572,14 +585,14 @@ static int load_flat_file(struct linux_binprm *bprm,
 		} else
 #endif
 		{
-			result = read_code(bprm->file, datapos, fpos,
+			result = exec_read_code(mm, bprm->file, datapos, fpos,
 					full_data);
 		}
 		if (IS_ERR_VALUE(result)) {
 			ret = result;
 			pr_err("Unable to read data+bss, errno %d\n", ret);
-			vm_munmap(textpos, text_len);
-			vm_munmap(realdatastart, len);
+			vm_munmap_mm(mm, textpos, text_len);
+			vm_munmap_mm(mm, realdatastart, len);
 			goto err;
 		}
 
@@ -592,7 +605,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 		len = text_len + data_len + extra +
 			DATA_START_OFFSET_WORDS * sizeof(u32);
 		len = PAGE_ALIGN(len);
-		textpos = vm_mmap(NULL, 0, len,
+		textpos = vm_mmap_mm(mm, tsk, NULL, 0, len,
 			PROT_READ | PROT_EXEC | PROT_WRITE, MAP_PRIVATE, 0);
 
 		if (!textpos || IS_ERR_VALUE(textpos)) {
@@ -640,16 +653,16 @@ static int load_flat_file(struct linux_binprm *bprm,
 				result = decompress_exec(bprm, sizeof(struct flat_hdr),
 							 unz_data, unz_len, 0);
 				if (result == 0 &&
-				    (copy_to_user((void __user *)textpos + sizeof(struct flat_hdr),
+				    (exec_copy_to_mm(mm, textpos + sizeof(struct flat_hdr),
 						  unz_data, unz_text_len) ||
-				     copy_to_user((void __user *)datapos,
+				     exec_copy_to_mm(mm, datapos,
 						  unz_data + unz_text_len, full_data)))
 					result = -EFAULT;
 				vfree(unz_data);
 			}
 #endif
 		} else if (flags & FLAT_FLAG_GZDATA) {
-			result = read_code(bprm->file, textpos, 0, text_len);
+			result = exec_read_code(mm, bprm->file, textpos, 0, text_len);
 			if (!IS_ERR_VALUE(result)) {
 #ifndef CONFIG_MMU
 				result = decompress_exec(bprm, text_len, (char *) datapos,
@@ -662,7 +675,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 					result = decompress_exec(bprm, text_len,
 						       unz_data, full_data, 0);
 					if (result == 0 &&
-					    copy_to_user((void __user *)datapos,
+					    exec_copy_to_mm(mm, datapos,
 							 unz_data, full_data))
 						result = -EFAULT;
 					vfree(unz_data);
@@ -672,16 +685,16 @@ static int load_flat_file(struct linux_binprm *bprm,
 		} else
 #endif /* CONFIG_BINFMT_ZFLAT */
 		{
-			result = read_code(bprm->file, textpos, 0, text_len);
+			result = exec_read_code(mm, bprm->file, textpos, 0, text_len);
 			if (!IS_ERR_VALUE(result))
-				result = read_code(bprm->file, datapos,
+				result = exec_read_code(mm, bprm->file, datapos,
 						   ntohl(hdr->data_start),
 						   full_data);
 		}
 		if (IS_ERR_VALUE(result)) {
 			ret = result;
 			pr_err("Unable to read code+data+bss, errno %d\n", ret);
-			vm_munmap(textpos, text_len + data_len + extra +
+			vm_munmap_mm(mm, textpos, text_len + data_len + extra +
 				  DATA_START_OFFSET_WORDS * sizeof(u32));
 			goto err;
 		}
@@ -692,10 +705,10 @@ static int load_flat_file(struct linux_binprm *bprm,
 	text_len -= sizeof(struct flat_hdr); /* the real code len */
 
 	/* The main program needs a little extra setup in the task structure */
-	current->mm->start_code = start_code;
-	current->mm->end_code = end_code;
-	current->mm->start_data = datapos;
-	current->mm->end_data = datapos + data_len;
+	mm->start_code = start_code;
+	mm->end_code = end_code;
+	mm->start_data = datapos;
+	mm->end_data = datapos + data_len;
 	/*
 	 * set up the brk stuff, uses any slack left in data/bss/stack
 	 * allocation.  We put the brk after the bss (between the bss
@@ -703,10 +716,10 @@ static int load_flat_file(struct linux_binprm *bprm,
 	 * Userspace code relies on the stack pointer starting out at
 	 * an address right at the end of a page.
 	 */
-	current->mm->start_brk = datapos + data_len + bss_len;
-	current->mm->brk = (current->mm->start_brk + 3) & ~3;
+	mm->start_brk = datapos + data_len + bss_len;
+	mm->brk = (mm->start_brk + 3) & ~3;
 #ifndef CONFIG_MMU
-	current->mm->context.end_brk = memp + memp_size - stack_len;
+	mm->context.end_brk = memp + memp_size - stack_len;
 #endif
 
 	if (flags & FLAT_FLAG_KTRACE) {
@@ -740,10 +753,10 @@ static int load_flat_file(struct linux_binprm *bprm,
 	 * image.
 	 */
 	if (flags & FLAT_FLAG_GOTPIC) {
-		rp = skip_got_header((u32 __user *) datapos);
+		rp = skip_got_header(mm, (u32 __user *) datapos);
 		for (; ; rp++) {
 			u32 addr, rp_val;
-			if (get_user(rp_val, rp))
+			if (flat_get(mm, rp_val, rp))
 				return -EFAULT;
 			if (rp_val == 0xffffffff)
 				break;
@@ -753,7 +766,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 					ret = -ENOEXEC;
 					goto err;
 				}
-				if (put_user(addr, rp))
+				if (flat_put(mm, addr, rp))
 					return -EFAULT;
 			}
 		}
@@ -780,7 +793,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 			 * relocated (of course, the address has to be
 			 * relocated first).
 			 */
-			if (get_user(tmp, reloc + i))
+			if (flat_get(mm, tmp, reloc + i))
 				return -EFAULT;
 			relval = ntohl(tmp);
 			addr = flat_get_relocate_addr(relval);
@@ -791,7 +804,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 			}
 
 			/* Get the pointer's value.  */
-			ret = flat_get_addr_from_rp(rp, relval, flags, &addr);
+			ret = flat_get_addr_from_rp(mm, rp, relval, flags, &addr);
 			if (unlikely(ret))
 				goto err;
 
@@ -814,7 +827,7 @@ static int load_flat_file(struct linux_binprm *bprm,
 				}
 
 				/* Write back the relocated pointer.  */
-				ret = flat_put_addr_at_rp(rp, addr, relval);
+				ret = flat_put_addr_at_rp(mm, rp, addr, relval);
 				if (unlikely(ret))
 					goto err;
 			}
@@ -823,17 +836,20 @@ static int load_flat_file(struct linux_binprm *bprm,
 	} else {
 		for (i = 0; i < relocs; i++) {
 			__be32 relval;
-			if (get_user(relval, reloc + i))
+			if (flat_get(mm, relval, reloc + i))
 				return -EFAULT;
-			old_reloc(ntohl(relval));
+			old_reloc(mm, ntohl(relval));
 		}
 #endif /* CONFIG_BINFMT_FLAT_OLD */
 	}
 
+#ifndef CONFIG_MMU
+	/* With an MMU, writing it through its mm has done this. */
 	flush_icache_user_range(start_code, end_code);
+#endif
 
 	/* zero the BSS,  BRK and stack areas */
-	if (clear_user((void __user *)(datapos + data_len), bss_len +
+	if (exec_clear_mm(mm, datapos + data_len, bss_len +
 		       (memp + memp_size - stack_len -		/* end brk */
 		       libinfo->lib_list[0].start_brk) +	/* start brk */
 		       stack_len))
@@ -852,12 +868,43 @@ err:
  * libraries.  There is no binary dependent code anywhere else.
  */
 
+/* Give current the program that has been loaded into bprm->mm, and start it. */
+static int commit_flat_binary(struct linux_binprm *bprm)
+{
+	unsigned long start_addr = *(unsigned long *)bprm->commit_data;
+	struct pt_regs *regs = current_pt_regs();
+	struct mm_struct *mm = bprm->mm;
+	int res;
+
+	/* Flush all traces of the currently running executable */
+	res = begin_new_exec(bprm);
+	if (res)
+		return res;
+
+	/* OK, This is the point of no return */
+	set_personality(mm->exec_personality);
+	setup_new_exec(bprm);
+	set_binfmt(&flat_format);
+
+#ifdef FLAT_PLAT_INIT
+	FLAT_PLAT_INIT(regs);
+#endif
+
+	finalize_exec(bprm);
+	pr_debug("start_thread(regs=0x%p, entry=0x%lx, start_stack=0x%lx)\n",
+		 regs, start_addr, mm->start_stack);
+	start_thread(regs, start_addr, mm->start_stack);
+	return 0;
+}
+
 static int load_flat_binary(struct linux_binprm *bprm)
 {
 	struct lib_info libinfo;
-	struct pt_regs *regs = current_pt_regs();
+	struct task_struct *tsk __maybe_unused = bprm->task;
+	struct mm_struct *mm = bprm->mm;
+	const struct cred *old_cred;
 	unsigned long stack_len = 0;
-	unsigned long start_addr;
+	unsigned long *start_addr;
 	int res;
 	int i, j;
 
@@ -877,9 +924,16 @@ static int load_flat_binary(struct linux_binprm *bprm)
 	stack_len += (bprm->envc + 1) * sizeof(char *);   /* the envp array */
 	stack_len = ALIGN(stack_len, FLAT_STACK_ALIGN);
 
+	res = exec_prepare_creds(bprm);
+	if (res)
+		return res;
+
+	/* Load as the new program, which the LSMs check mappings for. */
+	old_cred = override_creds(bprm->cred);
+
 	res = load_flat_file(bprm, &libinfo, &stack_len);
 	if (res < 0)
-		return res;
+		goto out;
 
 	/* Update data segment pointers for all libraries */
 	for (i = 0; i < MAX_SHARED_LIBS_UPDATE; i++) {
@@ -891,47 +945,46 @@ static int load_flat_binary(struct linux_binprm *bprm)
 			unsigned long __user *p = (unsigned long __user *)
 				libinfo.lib_list[i].start_data;
 			p -= j + 1;
-			if (put_user(val, p))
-				return -EFAULT;
+			if (flat_put(mm, val, p)) {
+				res = -EFAULT;
+				goto out;
+			}
 		}
 	}
 
-	set_binfmt(&flat_format);
-
 #ifdef CONFIG_MMU
-	res = setup_arg_pages(bprm, STACK_TOP, EXSTACK_DEFAULT);
+	res = setup_arg_pages(bprm, STACK_TOP_MM(mm, tsk), EXSTACK_DEFAULT);
 	if (!res)
 		res = create_flat_tables(bprm, bprm->p);
 #else
 	/* Stash our initial stack pointer into the mm structure */
-	current->mm->start_stack =
-		((current->mm->context.end_brk + stack_len + 3) & ~3) - 4;
-	pr_debug("sp=%lx\n", current->mm->start_stack);
+	mm->start_stack =
+		((mm->context.end_brk + stack_len + 3) & ~3) - 4;
+	pr_debug("sp=%lx\n", mm->start_stack);
 
 	/* copy the arg pages onto the stack */
-	res = transfer_args_to_stack(bprm, &current->mm->start_stack);
+	res = transfer_args_to_stack(bprm, &mm->start_stack);
 	if (!res)
-		res = create_flat_tables(bprm, current->mm->start_stack);
+		res = create_flat_tables(bprm, mm->start_stack);
 #endif
 	if (res)
-		return res;
+		goto out;
 
 	/* Fake some return addresses to ensure the call chain will
 	 * initialise library in order for us.  We are required to call
 	 * lib 1 first, then 2, ... and finally the main program (id 0).
 	 */
-	start_addr = libinfo.lib_list[0].entry;
-
-#ifdef FLAT_PLAT_INIT
-	FLAT_PLAT_INIT(regs);
-#endif
-
-	finalize_exec(bprm);
-	pr_debug("start_thread(regs=0x%p, entry=0x%lx, start_stack=0x%lx)\n",
-		 regs, start_addr, current->mm->start_stack);
-	start_thread(regs, start_addr, current->mm->start_stack);
-
-	return 0;
+	res = -ENOMEM;
+	start_addr = kmalloc_obj(*start_addr);
+	if (!start_addr)
+		goto out;
+	*start_addr = libinfo.lib_list[0].entry;
+	bprm->commit_data = start_addr;
+	bprm->commit = commit_flat_binary;
+	res = 0;
+out:
+	revert_creds(old_cred);
+	return res;
 }
 
 /****************************************************************************/

@@ -214,6 +214,8 @@ extern int bprm_change_interp(const char *interp, struct linux_binprm *bprm);
 extern void set_binfmt(struct linux_binfmt *new);
 extern void set_binfmt_mm(struct mm_struct *mm, struct linux_binfmt *new);
 extern ssize_t read_code(struct file *, unsigned long, loff_t, size_t);
+extern ssize_t exec_read_code(struct mm_struct *mm, struct file *file,
+			      unsigned long addr, loff_t pos, size_t len);
 
 int kernel_execve(const char *filename,
 		  const char *const *argv, const char *const *envp);

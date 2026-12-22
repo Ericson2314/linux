@@ -24,8 +24,8 @@
  * reference
  */
 
-static inline int flat_get_addr_from_rp(u32 __user *rp, u32 relval, u32 flags,
-					u32 *addr)
+static inline int flat_get_addr_from_rp(struct mm_struct *mm, u32 __user *rp,
+					u32 relval, u32 flags, u32 *addr)
 {
 	u32 *p = (__force u32 *)rp;
 
@@ -53,7 +53,8 @@ static inline int flat_get_addr_from_rp(u32 __user *rp, u32 relval, u32 flags,
  */
 
 static inline int
-flat_put_addr_at_rp(u32 __user *rp, u32 addr, u32 relval)
+flat_put_addr_at_rp(struct mm_struct *mm, u32 __user *rp,
+				      u32 addr, u32 relval)
 {
 	u32 *p = (__force u32 *)rp;
 	/* Is this a split 64/32 reloc? */

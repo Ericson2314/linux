@@ -1441,14 +1441,12 @@ EXPORT_SYMBOL(exec_copy_to_mm);
 /* Zero @len bytes at @addr in @mm, as exec_copy_to_mm(). */
 int exec_clear_mm(struct mm_struct *mm, unsigned long addr, size_t len)
 {
-	static const char zeroes[64];
-
 	if (mm == current->mm)
 		return clear_user((void __user *)addr, len) ? -EFAULT : 0;
 	while (len) {
-		size_t n = min(len, sizeof(zeroes));
+		size_t n = min(len, PAGE_SIZE);
 
-		if (exec_copy_to_mm(mm, addr, zeroes, n))
+		if (exec_copy_to_mm(mm, addr, page_address(ZERO_PAGE(0)), n))
 			return -EFAULT;
 		addr += n;
 		len -= n;
@@ -1456,6 +1454,39 @@ int exec_clear_mm(struct mm_struct *mm, unsigned long addr, size_t len)
 	return 0;
 }
 EXPORT_SYMBOL(exec_clear_mm);
+
+/*
+ * Read @len bytes of code or data from @file into @mm at @addr. Returns how
+ * many there were, or an error.
+ */
+ssize_t exec_read_code(struct mm_struct *mm, struct file *file,
+		       unsigned long addr, loff_t pos, size_t len)
+{
+#ifdef CONFIG_MMU
+	void *buf __free(kfree) = kmalloc(PAGE_SIZE, GFP_KERNEL);
+	ssize_t total = 0;
+
+	if (!buf)
+		return -ENOMEM;
+	while (len) {
+		ssize_t n = kernel_read(file, buf, min(len, PAGE_SIZE), &pos);
+
+		if (n < 0)
+			return n;
+		if (!n)
+			break;
+		if (exec_copy_to_mm(mm, addr + total, buf, n))
+			return -EFAULT;
+		total += n;
+		len -= n;
+	}
+	return total;
+#else
+	/* All address spaces are one. */
+	return read_code(file, addr, pos, len);
+#endif
+}
+EXPORT_SYMBOL(exec_read_code);
 
 /*
  * The length of the string at @addr in @mm including its NUL, 0 on a fault,
