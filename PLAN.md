@@ -99,11 +99,31 @@ Where it stands (2026-12-22):
   root and credentials; the child only commits (`exec_commit()`). A bad
   path, script or image is an error of `PIDFD_CONFIG_RUN`, and the embryo
   can be changed and started again. `dirfd` is the caller's.
-- So embryos need `ARCH_HAS_STAGED_EXEC`, x86-64 so far; elsewhere
-  `PIDFD_EMPTY` is rejected, rather than having different semantics.
+- Until the conversion below is done, only x86-64 has embryos.
 - Tests: the VM groups, and again on a KASAN + lockdep + kmemleak kernel.
-- Next: separate `LOAD`, `SET_ARGV`, `SET_ENVP` and `START` (step 6 and 7),
-  `SET_ID_MAP`, `SET_CGROUP`, then the man page.
+- `LOAD` and `START` are separate calls; loading again replaces the program.
+- Next: one exec order everywhere (below), `SET_ARGS`, `SET_ID_MAP`,
+  `SET_CGROUP`, then the man page.
+
+One exec order everywhere (decided 2026-12-22): no opt-in and no second
+path left for later. Convert every architecture and binary format in
+preparatory refactors, then switch once, and delete the old order,
+`ARCH_HAS_STAGED_EXEC` and the "only follows current" fallbacks.
+
+- One ABI, constant `TASK_SIZE` (alpha, arc, arm, csky, hexagon, m68k,
+  microblaze, nios2, openrisc, sh, um, xtensa, ...): the personality is
+  computed instead of set, and the vdso setup takes the mm.
+- Two ABIs, told apart by thread flags (arm64, loongarch, mips, parisc,
+  powerpc, riscv, s390, sparc): also record the ABI on the mm, and use it
+  for the address-space size, layout, randomization, vdso and auxv.
+- Formats: ELF (and compat), ELF FDPIC and flat; the last two mostly
+  without an MMU, whose mapping functions still use current->mm.
+- Order: resolve and load, then the arguments, then commit. The security
+  checks of every file in the chain run when the arguments are set, each
+  with the arguments it sees today, so argv and envp are one call,
+  `SET_ARGS`, any time after `LOAD`. `binfmt_script` and `binfmt_misc`
+  record how they change the arguments (`bprm_run_by()`).
+- Test by booting each architecture QEMU has; compile the rest.
 
 Design direction:
 
