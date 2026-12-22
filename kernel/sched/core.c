@@ -4974,20 +4974,7 @@ int sched_fork(u64 clone_flags, struct task_struct *p)
 	if (dl_prio(p->prio))
 		return -EAGAIN;
 
-	scx_pre_fork(p);
-
-	if (rt_prio(p->prio)) {
-		p->sched_class = &rt_sched_class;
-#ifdef CONFIG_SCHED_CLASS_EXT
-	} else if (task_should_scx(p->policy)) {
-		p->sched_class = &ext_sched_class;
-#endif
-	} else {
-		p->sched_class = &fair_sched_class;
-	}
-
 	init_entity_runnable_average(&p->se);
-
 
 #ifdef CONFIG_SCHED_INFO
 	if (likely(sched_info_on()))
@@ -4999,6 +4986,26 @@ int sched_fork(u64 clone_flags, struct task_struct *p)
 	RB_CLEAR_NODE(&p->pushable_dl_tasks);
 
 	return 0;
+}
+
+/*
+ * Pick the scheduling class of the new task @p. This excludes sched_ext being
+ * enabled or disabled until sched_post_fork(), or sched_cancel_fork() if the
+ * fork fails, so call it only once @p is about to become visible.
+ */
+void sched_class_fork(struct task_struct *p)
+{
+	scx_pre_fork(p);
+
+	if (rt_prio(p->prio)) {
+		p->sched_class = &rt_sched_class;
+#ifdef CONFIG_SCHED_CLASS_EXT
+	} else if (task_should_scx(p->policy)) {
+		p->sched_class = &ext_sched_class;
+#endif
+	} else {
+		p->sched_class = &fair_sched_class;
+	}
 }
 
 int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
