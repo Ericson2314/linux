@@ -1567,8 +1567,10 @@ static int prepare_bprm_creds(struct linux_binprm *bprm)
 		return -ERESTARTNOINTR;
 
 	bprm->cred = prepare_exec_creds();
-	if (likely(bprm->cred))
+	if (likely(bprm->cred)) {
+		bprm->cred_guarded = 1;
 		return 0;
+	}
 
 	mutex_unlock(&current->signal->cred_guard_mutex);
 	return -ENOMEM;
@@ -1630,8 +1632,9 @@ static void free_bprm(struct linux_binprm *bprm)
 	free_arg_pages(bprm);
 	if (bprm->cred) {
 		/* in case exec fails before de_thread() succeeds */
-		current->fs->in_exec = 0;
-		mutex_unlock(&current->signal->cred_guard_mutex);
+		bprm->task->fs->in_exec = 0;
+		if (bprm->cred_guarded)
+			mutex_unlock(&current->signal->cred_guard_mutex);
 		abort_creds(bprm->cred);
 	}
 	/* exec swapped the mm but failed before setup_new_exec() freed it */
@@ -1653,7 +1656,8 @@ static void free_bprm(struct linux_binprm *bprm)
 	kfree(bprm);
 }
 
-static struct linux_binprm *alloc_bprm(int fd, struct filename *filename, int flags)
+static struct linux_binprm *alloc_bprm(struct task_struct *task, int fd,
+				       struct filename *filename, int flags)
 {
 	struct linux_binprm *bprm;
 	struct file *file;
@@ -1669,7 +1673,7 @@ static struct linux_binprm *alloc_bprm(int fd, struct filename *filename, int fl
 		return ERR_PTR(-ENOMEM);
 	}
 
-	bprm->task = current;
+	bprm->task = task;
 	bprm->file = file;
 
 	if (fd == AT_FDCWD || filename->name[0] == '/') {
@@ -1726,7 +1730,8 @@ out_free:
 }
 
 DEFINE_CLASS(bprm, struct linux_binprm *, if (!IS_ERR(_T)) free_bprm(_T),
-	alloc_bprm(fd, name, flags), int fd, struct filename *name, int flags)
+	alloc_bprm(current, fd, name, flags),
+	int fd, struct filename *name, int flags)
 
 int bprm_change_interp(const char *interp, struct linux_binprm *bprm)
 {
@@ -1937,17 +1942,13 @@ static int search_binary_handler(struct linux_binprm *bprm)
 	return -ENOEXEC;
 }
 
-/* binfmt handlers will call back into begin_new_exec() on success. */
-static int exec_binprm(struct linux_binprm *bprm)
+/*
+ * Load the program, following scripts and the like to what runs them. binfmt
+ * handlers call back into begin_new_exec() on success, or set bprm->commit.
+ */
+static int load_binprm(struct linux_binprm *bprm)
 {
-	pid_t old_pid, old_vpid;
 	int ret, depth;
-
-	/* Need to fetch pid before load_binary changes it */
-	old_pid = current->pid;
-	rcu_read_lock();
-	old_vpid = task_pid_nr_ns(current, task_active_pid_ns(current->parent));
-	rcu_read_unlock();
 
 	/* This allows 5 levels of binfmt rewrites before failing hard. */
 	for (depth = 0;; depth++) {
@@ -1959,7 +1960,7 @@ static int exec_binprm(struct linux_binprm *bprm)
 		if (ret < 0)
 			return ret;
 		if (!bprm->interpreter)
-			break;
+			return 0;
 
 		/* A stashed PT_INTERP substitute belonged to the replaced file. */
 		bprm_drop_loader(bprm);
@@ -1979,12 +1980,24 @@ static int exec_binprm(struct linux_binprm *bprm)
 			do_close_execat(exec);
 		}
 	}
+}
 
-	if (bprm->commit) {
+static int exec_binprm(struct linux_binprm *bprm)
+{
+	pid_t old_pid, old_vpid;
+	int ret;
+
+	/* Need to fetch pid before load_binary changes it */
+	old_pid = current->pid;
+	rcu_read_lock();
+	old_vpid = task_pid_nr_ns(current, task_active_pid_ns(current->parent));
+	rcu_read_unlock();
+
+	ret = load_binprm(bprm);
+	if (!ret && bprm->commit)
 		ret = bprm->commit(bprm);
-		if (ret < 0)
-			return ret;
-	}
+	if (ret < 0)
+		return ret;
 
 	audit_bprm(bprm);
 	trace_sched_process_exec(current, old_pid, bprm);
@@ -2047,30 +2060,11 @@ out:
 	return retval;
 }
 
-static int do_execveat_common(int fd, struct filename *filename,
-			      struct user_arg_ptr argv,
-			      struct user_arg_ptr envp,
-			      int flags)
+/* Copy the filename, @envp and @argv onto the new stack. */
+static int bprm_copy_args(struct linux_binprm *bprm, struct user_arg_ptr argv,
+			  struct user_arg_ptr envp)
 {
 	int retval;
-
-	/*
-	 * We move the actual failure in case of RLIMIT_NPROC excess from
-	 * set*uid() to execve() because too many poorly written programs
-	 * don't check setuid() return code.  Here we additionally recheck
-	 * whether NPROC limit is still exceeded.
-	 */
-	if ((current->flags & PF_NPROC_EXCEEDED) &&
-	    is_rlimit_overlimit(current_ucounts(), UCOUNT_RLIMIT_NPROC, rlimit(RLIMIT_NPROC)))
-		return -EAGAIN;
-
-	/* We're below the limit (still or again), so we don't want to make
-	 * further execve() calls fail. */
-	current->flags &= ~PF_NPROC_EXCEEDED;
-
-	CLASS(bprm, bprm)(fd, filename, flags);
-	if (IS_ERR(bprm))
-		return PTR_ERR(bprm);
 
 	retval = count(argv, MAX_ARG_STRINGS);
 	if (retval < 0)
@@ -2114,6 +2108,38 @@ static int do_execveat_common(int fd, struct filename *filename,
 		pr_warn_once("process '%s' launched '%s' with NULL argv: empty string added\n",
 			     current->comm, bprm->filename);
 	}
+
+	return 0;
+}
+
+static int do_execveat_common(int fd, struct filename *filename,
+			      struct user_arg_ptr argv,
+			      struct user_arg_ptr envp,
+			      int flags)
+{
+	int retval;
+
+	/*
+	 * We move the actual failure in case of RLIMIT_NPROC excess from
+	 * set*uid() to execve() because too many poorly written programs
+	 * don't check setuid() return code.  Here we additionally recheck
+	 * whether NPROC limit is still exceeded.
+	 */
+	if ((current->flags & PF_NPROC_EXCEEDED) &&
+	    is_rlimit_overlimit(current_ucounts(), UCOUNT_RLIMIT_NPROC, rlimit(RLIMIT_NPROC)))
+		return -EAGAIN;
+
+	/* We're below the limit (still or again), so we don't want to make
+	 * further execve() calls fail. */
+	current->flags &= ~PF_NPROC_EXCEEDED;
+
+	CLASS(bprm, bprm)(fd, filename, flags);
+	if (IS_ERR(bprm))
+		return PTR_ERR(bprm);
+
+	retval = bprm_copy_args(bprm, argv, envp);
+	if (retval)
+		return retval;
 
 	return bprm_execve(bprm);
 }

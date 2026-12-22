@@ -64,6 +64,8 @@ struct linux_binprm {
 		creds_prepared:1,
 		/* Set once exec_stage_layout() has laid out bprm->mm. */
 		layout_staged:1,
+		/* Set while current's cred_guard_mutex is held for this exec. */
+		cred_guarded:1,
 		/*
 		 * Set by user space to check executability according to the
 		 * caller's environment.
