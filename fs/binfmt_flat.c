@@ -868,6 +868,22 @@ err:
  * libraries.  There is no binary dependent code anywhere else.
  */
 
+static int write_flat_args(struct linux_binprm *bprm)
+{
+#ifdef CONFIG_MMU
+	return create_flat_tables(bprm, bprm->p);
+#else
+	struct mm_struct *mm = bprm->mm;
+	int res;
+
+	/* copy the arg pages onto the stack */
+	res = transfer_args_to_stack(bprm, &mm->start_stack);
+	if (res)
+		return res;
+	return create_flat_tables(bprm, mm->start_stack);
+#endif
+}
+
 /* Give current the program that has been loaded into bprm->mm, and start it. */
 static int commit_flat_binary(struct linux_binprm *bprm)
 {
@@ -954,18 +970,12 @@ static int load_flat_binary(struct linux_binprm *bprm)
 
 #ifdef CONFIG_MMU
 	res = setup_arg_pages(bprm, STACK_TOP_MM(mm, tsk), EXSTACK_DEFAULT);
-	if (!res)
-		res = create_flat_tables(bprm, bprm->p);
 #else
 	/* Stash our initial stack pointer into the mm structure */
 	mm->start_stack =
 		((mm->context.end_brk + stack_len + 3) & ~3) - 4;
 	pr_debug("sp=%lx\n", mm->start_stack);
 
-	/* copy the arg pages onto the stack */
-	res = transfer_args_to_stack(bprm, &mm->start_stack);
-	if (!res)
-		res = create_flat_tables(bprm, mm->start_stack);
 #endif
 	if (res)
 		goto out;
@@ -980,6 +990,7 @@ static int load_flat_binary(struct linux_binprm *bprm)
 		goto out;
 	*start_addr = libinfo.lib_list[0].entry;
 	bprm->commit_data = start_addr;
+	bprm->write_args = write_flat_args;
 	bprm->commit = commit_flat_binary;
 	res = 0;
 out:

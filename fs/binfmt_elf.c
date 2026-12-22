@@ -221,7 +221,7 @@ create_elf_tables(struct linux_binprm *bprm, struct mm_struct *mm,
 	int items;
 	elf_addr_t *elf_info;
 	int ei_index;
-	const struct cred *cred = current_cred();
+	const struct cred *cred = bprm->cred;
 	struct vm_area_struct *vma;
 
 	/*
@@ -880,7 +880,10 @@ static int parse_elf_properties(struct file *f, const struct elf_phdr *phdr,
 /* What starting a loaded image takes, besides bprm. */
 struct elf_loaded {
 	struct arch_elf_state arch_state;
-	unsigned long entry;
+	unsigned long entry;	/* of the interpreter, if there is one */
+	unsigned long e_entry;	/* of the program itself */
+	unsigned long interp_load_addr;
+	unsigned long phdr_addr;
 	unsigned long reloc_func_desc;
 	bool brk_moved;
 };
@@ -915,6 +918,19 @@ static void start_elf_binary(struct linux_binprm *bprm,
 
 	finalize_exec(bprm);
 	START_THREAD(elf_ex, regs, entry, bprm->p);
+}
+
+static int write_elf_args(struct linux_binprm *bprm)
+{
+	const struct elf_loaded *loaded = bprm->commit_data;
+	int retval;
+
+	retval = create_elf_tables(bprm, bprm->mm, (struct elfhdr *)bprm->buf,
+				   loaded->interp_load_addr, loaded->e_entry,
+				   loaded->phdr_addr);
+	if (!retval)
+		bprm->mm->start_stack = bprm->p;
+	return retval;
 }
 
 /* Give current the image load_elf_binary() staged in bprm->mm, and start it. */
@@ -1435,16 +1451,10 @@ out_free_interp:
 		goto out;
 #endif /* ARCH_HAS_SETUP_ADDITIONAL_PAGES */
 
-	retval = create_elf_tables(bprm, mm, elf_ex, interp_load_addr,
-				   e_entry, phdr_addr);
-	if (retval < 0)
-		goto out;
-
 	mm->end_code = end_code;
 	mm->start_code = start_code;
 	mm->start_data = start_data;
 	mm->end_data = end_data;
-	mm->start_stack = bprm->p;
 
 	elf_coredump_set_mm_eflags(mm, elf_ex->e_flags);
 
@@ -1496,6 +1506,9 @@ out_free_interp:
 	loaded = (struct elf_loaded) {
 		.arch_state	 = arch_state,
 		.entry		 = elf_entry,
+		.e_entry	 = e_entry,
+		.interp_load_addr = interp_load_addr,
+		.phdr_addr	 = phdr_addr,
 		.reloc_func_desc = reloc_func_desc,
 		.brk_moved	 = brk_moved,
 	};
@@ -1504,6 +1517,7 @@ out_free_interp:
 	bprm->commit_data = kmemdup(&loaded, sizeof(loaded), GFP_KERNEL);
 	if (!bprm->commit_data)
 		goto out;
+	bprm->write_args = write_elf_args;
 	bprm->commit = commit_elf_binary;
 	retval = 0;
 out:

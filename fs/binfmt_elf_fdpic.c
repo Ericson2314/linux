@@ -184,10 +184,25 @@ static int elf_fdpic_fetch_phdrs(struct elf_fdpic_params *params,
 struct elf_fdpic_loaded {
 	struct elfhdr hdr;
 	unsigned long entry;
-	unsigned long exec_map_addr;
-	unsigned long interp_map_addr;
 	unsigned long dynamic_addr;
+	/* Their program headers are gone; the load maps are in the data. */
+	struct elf_fdpic_params exec_params;
+	struct elf_fdpic_params interp_params;
+	char data[] __aligned(__alignof__(struct elf_fdpic_loadmap));
 };
+
+static size_t loadmap_size(const struct elf_fdpic_loadmap *loadmap)
+{
+	return loadmap ? struct_size(loadmap, segs, loadmap->nsegs) : 0;
+}
+
+static int write_elf_fdpic_args(struct linux_binprm *bprm)
+{
+	struct elf_fdpic_loaded *loaded = bprm->commit_data;
+
+	return create_elf_fdpic_tables(bprm, bprm->mm, &loaded->exec_params,
+				       &loaded->interp_params);
+}
 
 /* Give current the program that has been loaded into bprm->mm, and start it. */
 static int commit_elf_fdpic_binary(struct linux_binprm *bprm)
@@ -226,8 +241,9 @@ static int commit_elf_fdpic_binary(struct linux_binprm *bprm)
 	 * example.  This macro performs whatever initialization to
 	 * the regs structure is required.
 	 */
-	ELF_FDPIC_PLAT_INIT(regs, loaded->exec_map_addr,
-			    loaded->interp_map_addr, loaded->dynamic_addr);
+	ELF_FDPIC_PLAT_INIT(regs, loaded->exec_params.map_addr,
+			    loaded->interp_params.map_addr,
+			    loaded->dynamic_addr);
 #endif
 
 	finalize_exec(bprm);
@@ -247,6 +263,7 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	const struct cred *old_cred = NULL;
 	struct elf_fdpic_loaded *loaded;
 	unsigned int personality;
+	size_t size;
 	struct elf_phdr *phdr;
 	unsigned long stack_size;
 #ifndef CONFIG_MMU
@@ -508,11 +525,6 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	mm->start_stack = mm->start_brk + stack_size;
 #endif
 
-	retval = create_elf_fdpic_tables(bprm, mm, &exec_params,
-					 &interp_params);
-	if (retval < 0)
-		goto error;
-
 	kdebug("- start_code  %lx", mm->start_code);
 	kdebug("- end_code    %lx", mm->end_code);
 	kdebug("- start_data  %lx", mm->start_data);
@@ -521,19 +533,30 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	kdebug("- brk         %lx", mm->brk);
 	kdebug("- start_stack %lx", mm->start_stack);
 
-	loaded = kmalloc_obj(*loaded);
+	size = ALIGN(loadmap_size(exec_params.loadmap),
+		     __alignof__(struct elf_fdpic_loadmap));
+	loaded = kzalloc_flex(*loaded, data,
+			      size + loadmap_size(interp_params.loadmap));
 	retval = -ENOMEM;
 	if (!loaded)
 		goto error;
-	*loaded = (struct elf_fdpic_loaded) {
-		.hdr		 = exec_params.hdr,
-		.entry		 = interp_params.entry_addr ?: exec_params.entry_addr,
-		.exec_map_addr	 = exec_params.map_addr,
-		.interp_map_addr = interp_params.map_addr,
-		.dynamic_addr	 = interp_params.dynamic_addr ?:
-				   exec_params.dynamic_addr,
-	};
+	loaded->hdr = exec_params.hdr;
+	loaded->entry = interp_params.entry_addr ?: exec_params.entry_addr;
+	loaded->dynamic_addr = interp_params.dynamic_addr ?:
+			       exec_params.dynamic_addr;
+
+	loaded->exec_params = exec_params;
+	loaded->exec_params.phdrs = NULL;
+	loaded->exec_params.loadmap = memcpy(loaded->data, exec_params.loadmap,
+					     loadmap_size(exec_params.loadmap));
+	loaded->interp_params = interp_params;
+	loaded->interp_params.phdrs = NULL;
+	if (interp_params.loadmap)
+		loaded->interp_params.loadmap =
+			memcpy(loaded->data + size, interp_params.loadmap,
+			       loadmap_size(interp_params.loadmap));
 	bprm->commit_data = loaded;
+	bprm->write_args = write_elf_fdpic_args;
 	bprm->commit = commit_elf_fdpic_binary;
 	retval = 0;
 

@@ -2018,7 +2018,7 @@ static int load_binprm(struct linux_binprm *bprm)
 		if (ret < 0)
 			return ret;
 		if (!bprm->interpreter)
-			return 0;
+			return bprm->write_args(bprm);
 
 		/* A stashed PT_INTERP substitute belonged to the replaced file. */
 		bprm_drop_loader(bprm);
