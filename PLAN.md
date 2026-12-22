@@ -80,14 +80,30 @@ spawners.
 ## Current work: chopping up exec (`spawn-exec-split`, worktree `4`)
 
 `spawn-exec-split` replaces `spawn`: the same series rebased on master
-(2026-12-21), with refactors of exec added before the builder.
-The builder still execs in the child (a trampoline); the aim is
-FreeBSD's no-trampoline shape, where the image is loaded by the caller
-and load errors come back synchronously.
+(2026-12-21), (2026-12-21), with refactors of fork, exec and mm added before the
+feature.
 More red than green: refactor existing exec and mm code to take the
 target explicitly instead of duplicating it.
 Refactors go before features.
-Not built since the rebase; build only when John says so.
+
+Where it stands (2026-12-22):
+
+- `copy_process()` is split into building and publishing a task, so the
+  embryo is a real task from `pidfd_open(PIDFD_EMPTY)` on, and
+  `pidfd_config()` changes it directly. Only `setsid`, the seccomp filter
+  and committing to the program are left for the child.
+- It gets its pid at start, not at creation: a pid without a task keeps
+  its pid namespace from being torn down (`zap_pid_ns_processes()`), and a
+  visible task that never runs keeps the system from freezing.
+- The program is loaded from the parent (`exec_load()`), with the embryo's
+  root and credentials; the child only commits (`exec_commit()`). A bad
+  path, script or image is an error of `PIDFD_CONFIG_RUN`, and the embryo
+  can be changed and started again. `dirfd` is the caller's.
+- So embryos need `ARCH_HAS_STAGED_EXEC`, x86-64 so far; elsewhere
+  `PIDFD_EMPTY` is rejected, rather than having different semantics.
+- Tests: the VM groups, and again on a KASAN + lockdep + kmemleak kernel.
+- Next: separate `LOAD`, `SET_ARGV`, `SET_ENVP` and `START` (step 6 and 7),
+  `SET_ID_MAP`, `SET_CGROUP`, then the man page.
 
 Design direction:
 
@@ -143,9 +159,9 @@ Steps:
    current, so `LOAD` must refuse an ABI different from the caller's on
    those architectures until each is converted (arm64, powerpc, mips,
    loongarch, sparc64 depend on it; the rest have a constant TASK_SIZE).
-5. `binfmt_misc` and `open_exec`: look up the instance from the bprm's
-   credentials, resolve interpreters against an explicit `fs_struct`, and
-   install the execfd into a given files table (`replace_fd_in()`).
+5. `binfmt_misc` and `open_exec` for the target (done, without touching
+   them): loading runs with `current->fs` and the credentials overridden
+   with the embryo's, and the execfd is installed by the child at commit.
 6. Restructure plain `execve()` as "resolve, build the mm, copy strings,
    commit", so `execve()` and the builder share one control flow:
    - Resolve the handler chain first (`#!`, `binfmt_misc`, ELF); the
