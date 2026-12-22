@@ -171,6 +171,8 @@ int cgroupstats_build(struct cgroupstats *stats, struct dentry *dentry);
 int proc_cgroup_show(struct seq_file *m, struct pid_namespace *ns,
 		     struct pid *pid, struct task_struct *tsk);
 
+struct css_set *cgroup_get_spawn_css_set(struct file *file);
+void cgroup_put_spawn_css_set(struct css_set *cset);
 void cgroup_fork(struct task_struct *p);
 extern int cgroup_can_fork(struct task_struct *p,
 			   struct kernel_clone_args *kargs);
@@ -812,6 +814,11 @@ static inline int cgroup_attach_task_all(struct task_struct *from,
 static inline int cgroupstats_build(struct cgroupstats *stats,
 				    struct dentry *dentry) { return -EINVAL; }
 
+static inline struct css_set *cgroup_get_spawn_css_set(struct file *file)
+{
+	return ERR_PTR(-EOPNOTSUPP);
+}
+static inline void cgroup_put_spawn_css_set(struct css_set *cset) {}
 static inline void cgroup_fork(struct task_struct *p) {}
 static inline int cgroup_can_fork(struct task_struct *p,
 				  struct kernel_clone_args *kargs) { return 0; }

@@ -7199,6 +7199,39 @@ err:
 }
 
 /**
+ * cgroup_get_spawn_css_set - find the css_set for spawning into a cgroup
+ * @file: the cgroup, as for CLONE_INTO_CGROUP
+ *
+ * This checks what CLONE_INTO_CGROUP would, for a process that is spawned
+ * later. The caller has to call cgroup_put_spawn_css_set().
+ *
+ * Return: the css_set, or an ERR_PTR() if current may not do that
+ */
+struct css_set *cgroup_get_spawn_css_set(struct file *file)
+{
+	struct css_set *src, *cset;
+	struct cgroup *cgrp;
+
+	cgroup_lock();
+	spin_lock_irq(&css_set_lock);
+	src = task_css_set(current);
+	get_css_set(src);
+	spin_unlock_irq(&css_set_lock);
+
+	cset = css_set_spawn_into(src, file, true, &cgrp);
+	if (!IS_ERR(cset))
+		cgroup_put(cgrp);
+	put_css_set(src);
+	cgroup_unlock();
+	return cset;
+}
+
+void cgroup_put_spawn_css_set(struct css_set *cset)
+{
+	put_css_set(cset);
+}
+
+/**
  * cgroup_css_set_fork - find or create a css_set for a child process
  * @kargs: the arguments passed to create the child process
  *
@@ -7220,6 +7253,7 @@ static int cgroup_css_set_fork(struct kernel_clone_args *kargs)
 	int ret;
 	struct cgroup *dst_cgrp;
 	struct css_set *cset, *dst_cset;
+	struct file *file;
 
 	if (kargs->flags & CLONE_INTO_CGROUP)
 		cgroup_lock();
@@ -7237,13 +7271,17 @@ static int cgroup_css_set_fork(struct kernel_clone_args *kargs)
 		return 0;
 	}
 
-	CLASS(fd_raw, f)(kargs->cgroup);
-	if (fd_empty(f)) {
+	if (kargs->cgroup_file)
+		file = get_file(kargs->cgroup_file);
+	else
+		file = fget_raw(kargs->cgroup);
+	if (!file) {
 		ret = -EBADF;
 		goto err;
 	}
-	dst_cset = css_set_spawn_into(cset, fd_file(f),
+	dst_cset = css_set_spawn_into(cset, file,
 				      !(kargs->flags & CLONE_THREAD), &dst_cgrp);
+	fput(file);
 	if (IS_ERR(dst_cset)) {
 		ret = PTR_ERR(dst_cset);
 		goto err;
