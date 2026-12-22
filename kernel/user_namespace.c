@@ -27,7 +27,7 @@
 static struct kmem_cache *user_ns_cachep __ro_after_init;
 static DEFINE_MUTEX(userns_state_mutex);
 
-static bool new_idmap_permitted(const struct file *file,
+static bool new_idmap_permitted(const struct cred *opener,
 				struct user_namespace *ns, int cap_setid,
 				struct uid_gid_map *map);
 static void free_user_ns(struct work_struct *work);
@@ -891,9 +891,16 @@ VISIBLE_IF_KUNIT int uid_gid_map_sort(struct uid_gid_map *map)
 }
 EXPORT_SYMBOL_IF_KUNIT(uid_gid_map_sort);
 
+/* file_ns_capable() for whoever sets an id map, by writing to a file or not. */
+static bool opener_capable(const struct cred *opener, struct user_namespace *ns,
+			   int cap)
+{
+	return security_capable(opener, ns, cap, CAP_OPT_NONE) == 0;
+}
+
 /**
  * verify_root_map() - check the uid 0 mapping
- * @file: idmapping file
+ * @opener: credentials of whoever sets the map
  * @map_ns: user namespace of the target process
  * @new_map: requested idmap
  *
@@ -903,12 +910,12 @@ EXPORT_SYMBOL_IF_KUNIT(uid_gid_map_sort);
  *
  * Return: true if the mapping is allowed, false if not.
  */
-static bool verify_root_map(const struct file *file,
+static bool verify_root_map(const struct cred *opener,
 			    struct user_namespace *map_ns,
 			    struct uid_gid_map *new_map)
 {
 	int idx;
-	const struct user_namespace *file_ns = file->f_cred->user_ns;
+	const struct user_namespace *file_ns = opener->user_ns;
 	struct uid_gid_extent *extent0 = NULL;
 
 	for (idx = 0; idx < new_map->nr_extents; idx++) {
@@ -938,7 +945,7 @@ static bool verify_root_map(const struct file *file,
 		 * user namespace to p1's.  Verify that the opener of the map
 		 * file has CAP_SETFCAP against the parent of the new map
 		 * namespace */
-		if (!file_ns_capable(file, map_ns->parent, CAP_SETFCAP))
+		if (!opener_capable(opener, map_ns->parent, CAP_SETFCAP))
 			return false;
 	}
 
@@ -965,6 +972,108 @@ static int map_parse_u32(char **pos, u32 *res)
 	return ret;
 }
 
+/* Add an extent to a map that is not in use yet, if it is valid. */
+static int map_add_extent(struct uid_gid_map *new_map,
+			  struct uid_gid_extent *extent)
+{
+	/* Verify we have been given valid starting values */
+	if ((extent->first == (u32) -1) ||
+	    (extent->lower_first == (u32) -1))
+		return -EINVAL;
+
+	/* Verify count is not zero and does not cause the
+	 * extent to wrap
+	 */
+	if ((extent->first + extent->count) <= extent->first)
+		return -EINVAL;
+	if ((extent->lower_first + extent->count) <=
+	     extent->lower_first)
+		return -EINVAL;
+
+	/* Do the ranges in extent overlap any previous extents? */
+	if (mappings_overlap(new_map, extent))
+		return -EINVAL;
+
+	return uid_gid_map_insert_extent(new_map, extent);
+}
+
+static void map_free_extents(struct uid_gid_map *new_map)
+{
+	if (new_map->nr_extents > UID_GID_MAP_MAX_BASE_EXTENTS) {
+		kfree(new_map->forward);
+		kfree(new_map->reverse);
+	}
+}
+
+/*
+ * Make @new_map, whose lower ids are those of the parent user namespace, the
+ * map @map of @map_ns, if @opener may do that. On failure @new_map is still the
+ * caller's to free.
+ */
+static int map_install(const struct cred *opener, struct user_namespace *map_ns,
+		       int cap_setid, struct uid_gid_map *map,
+		       struct uid_gid_map *parent_map,
+		       struct uid_gid_map *new_map)
+{
+	unsigned idx;
+	int ret;
+
+	lockdep_assert_held(&userns_state_mutex);
+
+	/* Be very certain the new map actually exists */
+	if (new_map->nr_extents == 0)
+		return -EINVAL;
+
+	/* Validate the user is allowed to use user id's mapped to. */
+	if (!new_idmap_permitted(opener, map_ns, cap_setid, new_map))
+		return -EPERM;
+
+	/* Map the lower ids from the parent user namespace to the
+	 * kernel global id space.
+	 */
+	for (idx = 0; idx < new_map->nr_extents; idx++) {
+		struct uid_gid_extent *e;
+		u32 lower_first;
+
+		if (new_map->nr_extents <= UID_GID_MAP_MAX_BASE_EXTENTS)
+			e = &new_map->extent[idx];
+		else
+			e = &new_map->forward[idx];
+
+		lower_first = map_id_range_down(parent_map,
+						e->lower_first,
+						e->count);
+
+		/* Fail if we can not map the specified extent to
+		 * the kernel global id space.
+		 */
+		if (lower_first == (u32) -1)
+			return -EPERM;
+
+		e->lower_first = lower_first;
+	}
+
+	/*
+	 * If we want to use binary search for lookup, this clones the extent
+	 * array and sorts both copies.
+	 */
+	ret = uid_gid_map_sort(new_map);
+	if (ret < 0)
+		return ret;
+
+	/* Install the map */
+	if (new_map->nr_extents <= UID_GID_MAP_MAX_BASE_EXTENTS) {
+		memcpy(map->extent, new_map->extent,
+		       new_map->nr_extents * sizeof(new_map->extent[0]));
+	} else {
+		map->forward = new_map->forward;
+		map->reverse = new_map->reverse;
+	}
+	smp_wmb();
+	map->nr_extents = new_map->nr_extents;
+	return 0;
+}
+
 static ssize_t map_write(struct file *file, const char __user *buf,
 			 size_t count, loff_t *ppos,
 			 int cap_setid,
@@ -974,7 +1083,6 @@ static ssize_t map_write(struct file *file, const char __user *buf,
 	struct seq_file *seq = file->private_data;
 	struct user_namespace *map_ns = seq->private;
 	struct uid_gid_map new_map;
-	unsigned idx;
 	struct uid_gid_extent extent;
 	char *kbuf, *pos, *next_line;
 	ssize_t ret;
@@ -1019,7 +1127,8 @@ static ssize_t map_write(struct file *file, const char __user *buf,
 	/*
 	 * Adjusting namespace settings requires capabilities on the target.
 	 */
-	if (cap_valid(cap_setid) && !file_ns_capable(file, map_ns, CAP_SYS_ADMIN))
+	if (cap_valid(cap_setid) &&
+	    !opener_capable(file->f_cred, map_ns, CAP_SYS_ADMIN))
 		goto out;
 
 	/* Parse the user data */
@@ -1059,97 +1168,25 @@ static ssize_t map_write(struct file *file, const char __user *buf,
 		if (*pos != '\0')
 			goto out;
 
-		/* Verify we have been given valid starting values */
-		if ((extent.first == (u32) -1) ||
-		    (extent.lower_first == (u32) -1))
-			goto out;
-
-		/* Verify count is not zero and does not cause the
-		 * extent to wrap
-		 */
-		if ((extent.first + extent.count) <= extent.first)
-			goto out;
-		if ((extent.lower_first + extent.count) <=
-		     extent.lower_first)
-			goto out;
-
-		/* Do the ranges in extent overlap any previous extents? */
-		if (mappings_overlap(&new_map, &extent))
-			goto out;
-
 		if ((new_map.nr_extents + 1) == UID_GID_MAP_MAX_EXTENTS &&
 		    (next_line != NULL))
 			goto out;
 
-		ret = uid_gid_map_insert_extent(&new_map, &extent);
+		ret = map_add_extent(&new_map, &extent);
 		if (ret < 0)
 			goto out;
 		ret = -EINVAL;
 	}
-	/* Be very certain the new map actually exists */
-	if (new_map.nr_extents == 0)
-		goto out;
-
-	ret = -EPERM;
-	/* Validate the user is allowed to use user id's mapped to. */
-	if (!new_idmap_permitted(file, map_ns, cap_setid, &new_map))
-		goto out;
-
-	ret = -EPERM;
-	/* Map the lower ids from the parent user namespace to the
-	 * kernel global id space.
-	 */
-	for (idx = 0; idx < new_map.nr_extents; idx++) {
-		struct uid_gid_extent *e;
-		u32 lower_first;
-
-		if (new_map.nr_extents <= UID_GID_MAP_MAX_BASE_EXTENTS)
-			e = &new_map.extent[idx];
-		else
-			e = &new_map.forward[idx];
-
-		lower_first = map_id_range_down(parent_map,
-						e->lower_first,
-						e->count);
-
-		/* Fail if we can not map the specified extent to
-		 * the kernel global id space.
-		 */
-		if (lower_first == (u32) -1)
-			goto out;
-
-		e->lower_first = lower_first;
-	}
-
-	/*
-	 * If we want to use binary search for lookup, this clones the extent
-	 * array and sorts both copies.
-	 */
-	ret = uid_gid_map_sort(&new_map);
+	ret = map_install(file->f_cred, map_ns, cap_setid, map, parent_map,
+			  &new_map);
 	if (ret < 0)
 		goto out;
-
-	/* Install the map */
-	if (new_map.nr_extents <= UID_GID_MAP_MAX_BASE_EXTENTS) {
-		memcpy(map->extent, new_map.extent,
-		       new_map.nr_extents * sizeof(new_map.extent[0]));
-	} else {
-		map->forward = new_map.forward;
-		map->reverse = new_map.reverse;
-	}
-	smp_wmb();
-	map->nr_extents = new_map.nr_extents;
 
 	*ppos = count;
 	ret = count;
 out:
-	if (ret < 0 && new_map.nr_extents > UID_GID_MAP_MAX_BASE_EXTENTS) {
-		kfree(new_map.forward);
-		kfree(new_map.reverse);
-		map->forward = NULL;
-		map->reverse = NULL;
-		map->nr_extents = 0;
-	}
+	if (ret < 0)
+		map_free_extents(&new_map);
 
 	mutex_unlock(&userns_state_mutex);
 	kfree(kbuf);
@@ -1208,13 +1245,12 @@ ssize_t proc_projid_map_write(struct file *file, const char __user *buf,
 			 &ns->projid_map, &ns->parent->projid_map);
 }
 
-static bool new_idmap_permitted(const struct file *file,
+static bool new_idmap_permitted(const struct cred *cred,
 				struct user_namespace *ns, int cap_setid,
 				struct uid_gid_map *new_map)
 {
-	const struct cred *cred = file->f_cred;
 
-	if (cap_setid == CAP_SETUID && !verify_root_map(file, ns, new_map))
+	if (cap_setid == CAP_SETUID && !verify_root_map(cred, ns, new_map))
 		return false;
 
 	/* Don't allow mappings that would allow anything that wouldn't
@@ -1244,7 +1280,7 @@ static bool new_idmap_permitted(const struct file *file,
 	 * And the opener of the id file also has the appropriate capability.
 	 */
 	if (ns_capable(ns->parent, cap_setid) &&
-	    file_ns_capable(file, ns->parent, cap_setid))
+	    opener_capable(cred, ns->parent, cap_setid))
 		return true;
 
 	return false;
