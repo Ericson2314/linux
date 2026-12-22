@@ -5746,9 +5746,10 @@ int reserve_mem_find_by_name(const char *name, phys_addr_t *start, phys_addr_t *
 int reserve_mem_release_by_name(const char *name);
 
 #ifdef CONFIG_64BIT
-void mseal_mmap_page_zero(void);
+void mseal_mmap_page_zero(struct mm_struct *mm, struct task_struct *tsk);
 #else
-static inline void mseal_mmap_page_zero(void) {}
+static inline void mseal_mmap_page_zero(struct mm_struct *mm,
+					struct task_struct *tsk) {}
 #endif
 
 /*

@@ -1183,8 +1183,8 @@ out_free_interp:
 			if (interpreter) {
 				/* On ET_DYN with PT_INTERP, we do the ASLR. */
 				load_bias = ELF_ET_DYN_BASE_MM(mm, tsk);
-				if (tsk->flags & PF_RANDOMIZE)
-					load_bias += arch_mmap_rnd();
+				if (mm_randomize(mm, tsk))
+					load_bias += arch_mmap_rnd_mm(mm, tsk);
 				/* Adjust alignment as requested. */
 				if (alignment)
 					load_bias &= ~(alignment - 1);
@@ -1269,8 +1269,8 @@ out_free_interp:
 		 * <= p_memsz so it is only necessary to check p_memsz.
 		 */
 		if (BAD_ADDR(k) || elf_ppnt->p_filesz > elf_ppnt->p_memsz ||
-		    elf_ppnt->p_memsz > TASK_SIZE ||
-		    TASK_SIZE - elf_ppnt->p_memsz < k) {
+		    elf_ppnt->p_memsz > mm_task_size(mm, tsk) ||
+		    mm_task_size(mm, tsk) - elf_ppnt->p_memsz < k) {
 			/* set_brk can never work. Avoid overflows. */
 			retval = -EINVAL;
 			goto out_free_dentry;
@@ -1330,7 +1330,7 @@ out_free_interp:
 
 	kfree(elf_phdata);
 
-	set_binfmt(&elf_format);
+	set_binfmt_mm(mm, &elf_format);
 
 #ifdef ARCH_HAS_SETUP_ADDITIONAL_PAGES
 	retval = ARCH_SETUP_ADDITIONAL_PAGES_MM(bprm, mm, tsk, elf_ex, !!interpreter);
@@ -1373,7 +1373,7 @@ out_free_interp:
 	}
 	mm->start_brk = mm->brk = ELF_PAGEALIGN(elf_brk);
 
-	if ((tsk->flags & PF_RANDOMIZE) && snapshot_randomize_va_space > 1) {
+	if (mm_randomize(mm, tsk) && snapshot_randomize_va_space > 1) {
 		/*
 		 * If we didn't move the brk to ELF_ET_DYN_BASE (above),
 		 * leave a gap between .bss and brk.
@@ -1390,7 +1390,7 @@ out_free_interp:
 		tsk->brk_randomized = 1;
 #endif
 
-	if (tsk->personality & MMAP_PAGE_ZERO) {
+	if (mm_personality(mm, tsk) & MMAP_PAGE_ZERO) {
 		/* Why this, you ask???  Well SVr4 maps page 0 as read-only,
 		   and some applications "depend" upon this behavior.
 		   Since we do not have the power to recompile these, we
@@ -1398,7 +1398,7 @@ out_free_interp:
 		error = vm_mmap_mm(mm, tsk, NULL, 0, PAGE_SIZE, PROT_READ | PROT_EXEC,
 				MAP_FIXED | MAP_PRIVATE, 0);
 		if (!error)
-			mseal_mmap_page_zero();
+			mseal_mmap_page_zero(mm, tsk);
 	}
 
 	regs = current_pt_regs();

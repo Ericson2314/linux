@@ -16,9 +16,10 @@
 #include <linux/sched.h>
 #include "internal.h"
 
-static bool range_contains_unmapped(unsigned long start, unsigned long end)
+static bool range_contains_unmapped(struct mm_struct *mm, unsigned long start,
+				    unsigned long end)
 {
-	VMA_ITERATOR(vmi, current->mm, start);
+	VMA_ITERATOR(vmi, mm, start);
 	unsigned long prev_end = start;
 	struct vm_area_struct *vma;
 
@@ -32,9 +33,10 @@ static bool range_contains_unmapped(unsigned long start, unsigned long end)
 	return prev_end < end;
 }
 
-static int __mseal_range(unsigned long start, unsigned long end)
+static int __mseal_range(struct mm_struct *mm, unsigned long start,
+			 unsigned long end)
 {
-	VMA_ITERATOR(vmi, current->mm, start);
+	VMA_ITERATOR(vmi, mm, start);
 	struct vm_area_struct *vma, *prev;
 
 	/* We know there are no gaps so this will be non-NULL. */
@@ -66,18 +68,19 @@ static int __mseal_range(unsigned long start, unsigned long end)
 	return 0;
 }
 
-static int mseal_range(unsigned long start, unsigned long end)
+static int mseal_range(struct mm_struct *mm, unsigned long start,
+		       unsigned long end)
 {
 	int err;
 
-	err = mmap_write_lock_killable(current->mm);
+	err = mmap_write_lock_killable(mm);
 	if (err)
 		return err;
-	if (range_contains_unmapped(start, end))
+	if (range_contains_unmapped(mm, start, end))
 		err = -ENOMEM;
 	else
-		err = __mseal_range(start, end);
-	mmap_write_unlock(current->mm);
+		err = __mseal_range(mm, start, end);
+	mmap_write_unlock(mm);
 	return err;
 }
 
@@ -85,17 +88,17 @@ static int mseal_range(unsigned long start, unsigned long end)
  * mseal_mmap_page_zero() - If the MMAP_PAGE_ZERO personality is set, mseal()
  * the page mapped at address zero.
  */
-void mseal_mmap_page_zero(void)
+void mseal_mmap_page_zero(struct mm_struct *mm, struct task_struct *tsk)
 {
 	int err;
 
-	if (WARN_ON_ONCE(!(current->personality & MMAP_PAGE_ZERO)))
+	if (WARN_ON_ONCE(!(mm_personality(mm, tsk) & MMAP_PAGE_ZERO)))
 		return;
 
-	err = mseal_range(0, PAGE_SIZE);
+	err = mseal_range(mm, 0, PAGE_SIZE);
 	if (err)
 		pr_warn_ratelimited("pid=%d, couldn't seal address 0, ret=%d.\n",
-				    task_pid_nr(current), err);
+				    task_pid_nr(tsk), err);
 }
 
 /*
@@ -139,5 +142,5 @@ SYSCALL_DEFINE3(mseal, unsigned long, start, size_t, len, unsigned long, flags)
 	if (end == start)
 		return 0;
 
-	return mseal_range(start, end);
+	return mseal_range(current->mm, start, end);
 }

@@ -108,9 +108,16 @@ static unsigned long arch_rnd(struct mm_struct *mm, struct task_struct *tsk,
 	return (get_random_long() & ((1UL << rndbits) - 1)) << PAGE_SHIFT;
 }
 
+/* The mmap randomization of the program being loaded into @mm. */
+unsigned long arch_mmap_rnd_mm(struct mm_struct *mm, struct task_struct *tsk)
+{
+	return arch_rnd(mm, tsk, mm_mmap_is_ia32(mm, tsk) ? mmap32_rnd_bits :
+							  mmap64_rnd_bits);
+}
+
 unsigned long arch_mmap_rnd(void)
 {
-	return arch_rnd(current->mm, current, mmap_is_ia32() ? mmap32_rnd_bits : mmap64_rnd_bits);
+	return arch_mmap_rnd_mm(current->mm, current);
 }
 
 static unsigned long mmap_base(struct mm_struct *mm, struct task_struct *tsk,

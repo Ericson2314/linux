@@ -365,6 +365,15 @@ unsigned long randomize_stack_top(unsigned long stack_top)
 	return randomize_stack_top_mm(current->mm, current, stack_top);
 }
 
+#ifdef CONFIG_ARCH_HAS_ELF_RANDOMIZE
+/* For architectures whose arch_mmap_rnd() only follows current. */
+unsigned long __weak arch_mmap_rnd_mm(struct mm_struct *mm,
+				      struct task_struct *tsk)
+{
+	return arch_mmap_rnd();
+}
+#endif
+
 /**
  * randomize_page - Generate a random, page aligned address
  * @start:	The smallest acceptable address the caller will take.

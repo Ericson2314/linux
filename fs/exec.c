@@ -2116,9 +2116,9 @@ int kernel_execve(const char *kernel_filename,
 	return bprm_execve(bprm);
 }
 
-void set_binfmt(struct linux_binfmt *new)
+/* Record that @mm runs a program of the format @new. */
+void set_binfmt_mm(struct mm_struct *mm, struct linux_binfmt *new)
 {
-	struct mm_struct *mm = current->mm;
 
 	if (mm->binfmt)
 		module_put(mm->binfmt->module);
@@ -2126,6 +2126,11 @@ void set_binfmt(struct linux_binfmt *new)
 	mm->binfmt = new;
 	if (new)
 		__module_get(new->module);
+}
+
+void set_binfmt(struct linux_binfmt *new)
+{
+	set_binfmt_mm(current->mm, new);
 }
 EXPORT_SYMBOL(set_binfmt);
 
