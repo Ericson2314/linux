@@ -161,6 +161,7 @@ struct pidfd_info {
 #define PIDFD_CONFIG_SET_PERSONALITY	11 /* struct pidfd_config_personality */
 #define PIDFD_CONFIG_START	12 /* no argument; returns the pid */
 #define PIDFD_CONFIG_SET_ARGS	13 /* struct pidfd_config_args */
+#define PIDFD_CONFIG_SET_ID_MAP	14 /* struct pidfd_config_id_map */
 
 /* Install @fd at @child_fd in the new process. */
 struct pidfd_config_fd {
@@ -186,7 +187,9 @@ struct pidfd_config_dir {
 /*
  * Choose a namespace, given by its CLONE_NEW* flag. Each must be chosen
  * once before PIDFD_CONFIG_START, except the mount namespace, which is
- * unset unless chosen.
+ * unset unless chosen. The order matters as with unshare(): the process has
+ * all capabilities in a new user namespace, which then owns the new namespaces
+ * chosen after it.
  */
 struct pidfd_config_ns {
 	__u64 type;
@@ -250,6 +253,34 @@ struct pidfd_config_load {
 	__s32 dirfd;
 	__u32 flags;		/* AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW */
 	__u64 path;
+};
+
+#define PIDFD_ID_MAP_UID	1
+#define PIDFD_ID_MAP_GID	2
+
+/* With PIDFD_ID_MAP_GID, as writing "deny" to /proc/<pid>/setgroups first. */
+#define PIDFD_ID_MAP_DENY_SETGROUPS	(1U << 0)
+
+/* A line of /proc/<pid>/uid_map or gid_map. */
+struct pidfd_id_extent {
+	__u32 first;
+	__u32 lower_first;
+	__u32 count;
+};
+
+/*
+ * Set the user or group id map of the process's user namespace, which has to be
+ * new: see PIDFD_CONFIG_SET_NS. This is the caller writing to
+ * /proc/<pid>/uid_map or gid_map, so it takes the same privileges, of the
+ * caller, and can be done once for each. Do this before PIDFD_CONFIG_SET_IDS,
+ * whose ids are those of that namespace.
+ */
+struct pidfd_config_id_map {
+	__u64 extents;		/* struct pidfd_id_extent array */
+	__u32 nr_extents;
+	__u32 type;		/* PIDFD_ID_MAP_UID or PIDFD_ID_MAP_GID */
+	__u32 flags;		/* PIDFD_ID_MAP_DENY_SETGROUPS */
+	__u32 __reserved;
 };
 
 /*

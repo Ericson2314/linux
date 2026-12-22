@@ -372,6 +372,55 @@ static bool ns_type_valid(u64 type)
 	return type && !(type & (type - 1)) && !(type & ~PIDFD_NS_ALL);
 }
 
+/* commit_creds() for the embryonic @task. */
+static void embryo_commit_creds(struct task_struct *task, struct cred *new)
+{
+	const struct cred *old = task->real_cred;
+
+	if (new->user_ns != old->user_ns)
+		switch_cred_namespaces(old, new);
+	inc_rlimit_ucounts(new->ucounts, UCOUNT_RLIMIT_NPROC, 1);
+	/* As setresuid(): too many processes only makes starting it fail. */
+	if (new->user != INIT_USER &&
+	    is_rlimit_overlimit(new->ucounts, UCOUNT_RLIMIT_NPROC,
+				task_rlimit(task, RLIMIT_NPROC)))
+		task->flags |= PF_NPROC_EXCEEDED;
+	else
+		task->flags &= ~PF_NPROC_EXCEEDED;
+
+	get_cred(new);
+	rcu_assign_pointer(task->real_cred, new);
+	rcu_assign_pointer(task->cred, new);
+
+	dec_rlimit_ucounts(old->ucounts, UCOUNT_RLIMIT_NPROC, 1);
+	put_cred_many(old, 2);
+}
+
+/* As unshare(CLONE_NEWUSER) in the new process. */
+static int embryo_new_user_ns(struct pidfd_embryo *e)
+{
+	struct cred *new;
+	int err;
+
+	/* A loaded program has the credentials that it will have. */
+	err = embryo_check_not_loaded(e);
+	if (err)
+		return err;
+
+	new = prepare_creds_from(e->task->real_cred);
+	if (!new)
+		return -ENOMEM;
+	err = create_user_ns(new);
+	if (!err)
+		err = set_cred_ucounts(new);
+	if (err) {
+		put_cred(new);
+		return err;
+	}
+	embryo_commit_creds(e->task, new);
+	return 0;
+}
+
 static int embryo_set_ns(struct pidfd_embryo *e,
 			 const struct pidfd_config_ns *arg)
 {
@@ -387,14 +436,16 @@ static int embryo_set_ns(struct pidfd_embryo *e,
 		return -EBUSY;
 	new = arg->mode == PIDFD_NS_NEW;
 
-	/* The credentials already hold the caller's user namespace. */
-	if (arg->type == CLONE_NEWUSER && new)
-		return -EOPNOTSUPP;
 	/* A copy of the caller's mount tree is not supported yet. */
 	if (arg->type == CLONE_NEWNS && new)
 		return -EOPNOTSUPP;
 
-	if (arg->type != CLONE_NEWUSER) {
+	if (arg->type == CLONE_NEWUSER) {
+		/* The credentials already hold the caller's. */
+		err = new ? embryo_new_user_ns(e) : 0;
+		if (err)
+			return err;
+	} else {
 		if (new && !embryo_capable(e, CAP_SYS_ADMIN))
 			return -EPERM;
 		nsp = e->task->nsproxy;
@@ -413,6 +464,58 @@ static int embryo_set_ns(struct pidfd_embryo *e,
 }
 
 /* An fd for one of the embryo's namespaces, e.g. to set it up. */
+/* As the caller writing to the uid_map or gid_map file of the process. */
+static int embryo_set_id_map(struct pidfd_embryo *e,
+			     const struct pidfd_config_id_map *arg)
+{
+	struct user_namespace *ns = e->task->real_cred->user_ns;
+	struct pidfd_id_extent *uextents;
+	struct uid_gid_extent *extents __free(kfree) = NULL;
+	u32 i;
+	int err;
+
+	if (arg->type != PIDFD_ID_MAP_UID && arg->type != PIDFD_ID_MAP_GID)
+		return -EINVAL;
+	if (arg->flags & ~PIDFD_ID_MAP_DENY_SETGROUPS || arg->__reserved)
+		return -EINVAL;
+	if (arg->flags && arg->type != PIDFD_ID_MAP_GID)
+		return -EINVAL;
+	if (!arg->nr_extents || arg->nr_extents > UID_GID_MAP_MAX_EXTENTS)
+		return -EINVAL;
+	/* This is about the ids a loaded program was judged by. */
+	err = embryo_check_not_loaded(e);
+	if (err)
+		return err;
+	/* Only that of a new namespace, made by someone in the parent. */
+	if (ns->parent != current_user_ns())
+		return -EPERM;
+
+	uextents = memdup_array_user(u64_to_user_ptr(arg->extents),
+				     arg->nr_extents, sizeof(*uextents));
+	if (IS_ERR(uextents))
+		return PTR_ERR(uextents);
+	extents = kcalloc(arg->nr_extents, sizeof(*extents), GFP_KERNEL);
+	if (extents) {
+		for (i = 0; i < arg->nr_extents; i++) {
+			extents[i].first = uextents[i].first;
+			extents[i].lower_first = uextents[i].lower_first;
+			extents[i].count = uextents[i].count;
+		}
+	}
+	kfree(uextents);
+	if (!extents)
+		return -ENOMEM;
+
+	if (arg->flags & PIDFD_ID_MAP_DENY_SETGROUPS) {
+		err = userns_set_setgroups(ns, false);
+		if (err)
+			return err;
+	}
+	return userns_set_id_map(ns, arg->type == PIDFD_ID_MAP_UID ?
+				 CAP_SETUID : CAP_SETGID,
+				 extents, arg->nr_extents);
+}
+
 static int embryo_get_ns_fd(struct pidfd_embryo *e,
 			    const struct pidfd_config_ns *arg)
 {
@@ -462,28 +565,6 @@ static int embryo_get_ns_fd(struct pidfd_embryo *e,
 		return -ENOENT;
 	/* open_namespace() consumes the reference. */
 	return open_namespace(ns);
-}
-
-/* commit_creds() for the embryonic @task. */
-static void embryo_commit_creds(struct task_struct *task, struct cred *new)
-{
-	const struct cred *old = task->real_cred;
-
-	inc_rlimit_ucounts(new->ucounts, UCOUNT_RLIMIT_NPROC, 1);
-	/* As setresuid(): too many processes only makes starting it fail. */
-	if (new->user != INIT_USER &&
-	    is_rlimit_overlimit(new->ucounts, UCOUNT_RLIMIT_NPROC,
-				task_rlimit(task, RLIMIT_NPROC)))
-		task->flags |= PF_NPROC_EXCEEDED;
-	else
-		task->flags &= ~PF_NPROC_EXCEEDED;
-
-	get_cred(new);
-	rcu_assign_pointer(task->real_cred, new);
-	rcu_assign_pointer(task->cred, new);
-
-	dec_rlimit_ucounts(old->ucounts, UCOUNT_RLIMIT_NPROC, 1);
-	put_cred_many(old, 2);
 }
 
 static int embryo_set_ids(struct pidfd_embryo *e,
@@ -869,6 +950,12 @@ SYSCALL_DEFINE4(pidfd_config, int, fd, unsigned int, cmd,
 
 		err = config_arg(arg, uarg, usize);
 		return err ?: embryo_set_args(e, &arg);
+	}
+	case PIDFD_CONFIG_SET_ID_MAP: {
+		struct pidfd_config_id_map arg;
+
+		err = config_arg(arg, uarg, usize);
+		return err ?: embryo_set_id_map(e, &arg);
 	}
 	case PIDFD_CONFIG_START:
 		if (uarg || usize)

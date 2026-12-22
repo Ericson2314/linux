@@ -203,6 +203,9 @@ extern ssize_t proc_gid_map_write(struct file *, const char __user *, size_t, lo
 extern ssize_t proc_projid_map_write(struct file *, const char __user *, size_t, loff_t *);
 extern ssize_t proc_setgroups_write(struct file *, const char __user *, size_t, loff_t *);
 extern int proc_setgroups_show(struct seq_file *m, void *v);
+int userns_set_setgroups(struct user_namespace *ns, bool allowed);
+int userns_set_id_map(struct user_namespace *ns, int cap_setid,
+		      struct uid_gid_extent *extents, unsigned int nr_extents);
 extern bool userns_may_setgroups(const struct user_namespace *ns);
 extern bool in_userns(const struct user_namespace *ancestor,
 		       const struct user_namespace *child);
@@ -237,6 +240,18 @@ static inline int unshare_userns(unsigned long unshare_flags,
 
 static inline void put_user_ns(struct user_namespace *ns)
 {
+}
+
+static inline int userns_set_setgroups(struct user_namespace *ns, bool allowed)
+{
+	return -EPERM;
+}
+
+static inline int userns_set_id_map(struct user_namespace *ns, int cap_setid,
+				    struct uid_gid_extent *extents,
+				    unsigned int nr_extents)
+{
+	return -EPERM;
 }
 
 static inline bool userns_may_setgroups(const struct user_namespace *ns)
