@@ -32,6 +32,7 @@
 #include <linux/init.h>
 #include <linux/elf.h>
 #include <linux/elf-fdpic.h>
+#include "elf_execfd.h"
 #include <linux/elfcore.h>
 #include <linux/coredump.h>
 #include <linux/dax.h>
@@ -59,7 +60,8 @@ MODULE_LICENSE("GPL");
 static int load_elf_fdpic_binary(struct linux_binprm *);
 static int elf_fdpic_fetch_phdrs(struct elf_fdpic_params *, struct file *);
 static int elf_fdpic_map_file(struct elf_fdpic_params *, struct file *,
-			      struct mm_struct *, const char *);
+			      struct mm_struct *, struct task_struct *,
+			      const char *);
 
 static int create_elf_fdpic_tables(struct linux_binprm *, struct mm_struct *,
 				   struct elf_fdpic_params *,
@@ -68,11 +70,13 @@ static int create_elf_fdpic_tables(struct linux_binprm *, struct mm_struct *,
 #ifndef CONFIG_MMU
 static int elf_fdpic_map_file_constdisp_on_uclinux(struct elf_fdpic_params *,
 						   struct file *,
-						   struct mm_struct *);
+						   struct mm_struct *,
+						   struct task_struct *);
 #endif
 
 static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *,
-					     struct file *, struct mm_struct *);
+					     struct file *, struct mm_struct *,
+					     struct task_struct *);
 
 #ifdef CONFIG_ELF_CORE
 static bool elf_fdpic_core_dump(struct coredump_params *cprm);
@@ -176,18 +180,75 @@ static int elf_fdpic_fetch_phdrs(struct elf_fdpic_params *params,
 }
 
 /*****************************************************************************/
+/* What load_elf_fdpic_binary() leaves for the task that runs the program. */
+struct elf_fdpic_loaded {
+	struct elfhdr hdr;
+	unsigned long entry;
+	unsigned long exec_map_addr;
+	unsigned long interp_map_addr;
+	unsigned long dynamic_addr;
+};
+
+/* Give current the program that has been loaded into bprm->mm, and start it. */
+static int commit_elf_fdpic_binary(struct linux_binprm *bprm)
+{
+	struct elf_fdpic_loaded *loaded = bprm->commit_data;
+	struct pt_regs *regs = current_pt_regs();
+	struct mm_struct *mm = bprm->mm;
+	/* start_thread() may be a macro that modifies it. */
+	unsigned long entry = loaded->entry;
+	int retval;
+
+	/* flush all traces of the currently running executable */
+	retval = begin_new_exec(bprm);
+	if (retval)
+		return retval;
+
+	/* there's now no turning back... the old userspace image is dead,
+	 * defunct, deceased, etc.
+	 */
+	if (bprm->have_execfd) {
+		retval = fill_execfd_auxv(bprm, mm);
+		if (retval)
+			return retval;
+	}
+
+	SET_PERSONALITY(loaded->hdr);
+	current->personality = mm->exec_personality;
+
+	setup_new_exec(bprm);
+	set_binfmt(&elf_fdpic_format);
+
+#ifdef ELF_FDPIC_PLAT_INIT
+	/*
+	 * The ABI may specify that certain registers be set up in special
+	 * ways (on i386 %edx is the address of a DT_FINI function, for
+	 * example.  This macro performs whatever initialization to
+	 * the regs structure is required.
+	 */
+	ELF_FDPIC_PLAT_INIT(regs, loaded->exec_map_addr,
+			    loaded->interp_map_addr, loaded->dynamic_addr);
+#endif
+
+	finalize_exec(bprm);
+	/* everything is now ready... get the userspace context ready to roll */
+	start_thread(regs, entry, mm->start_stack);
+	return 0;
+}
+
 /*
  * load an fdpic binary into various bits of memory
  */
 static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 {
 	struct elf_fdpic_params exec_params, interp_params;
-	struct pt_regs *regs = current_pt_regs();
+	struct task_struct *tsk = bprm->task;
+	struct mm_struct *mm = bprm->mm;
+	const struct cred *old_cred = NULL;
+	struct elf_fdpic_loaded *loaded;
+	unsigned int personality;
 	struct elf_phdr *phdr;
-	unsigned long stack_size, entryaddr;
-#ifdef ELF_FDPIC_PLAT_INIT
-	unsigned long dynaddr;
-#endif
+	unsigned long stack_size;
 #ifndef CONFIG_MMU
 	unsigned long stack_prot;
 #endif
@@ -345,44 +406,49 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	if (is_constdisp(&interp_params.hdr))
 		interp_params.flags |= ELF_FDPIC_FLAG_CONSTDISP;
 
-	/* flush all traces of the currently running executable */
-	retval = begin_new_exec(bprm);
+	/*
+	 * Load the program into mm while current is untouched, so that a
+	 * failure is returned to the caller, as the ELF loader does.
+	 */
+	retval = exec_prepare_creds(bprm);
 	if (retval)
 		goto error;
 
-	/* there's now no turning back... the old userspace image is dead,
-	 * defunct, deceased, etc.
-	 */
-	SET_PERSONALITY(exec_params.hdr);
+	personality = ELF_PERSONALITY(exec_params.hdr,
+				      tsk->personality & ~bprm->per_clear);
 	if (elf_check_fdpic(&exec_params.hdr))
-		current->personality |= PER_LINUX_FDPIC;
+		personality |= PER_LINUX_FDPIC;
 	if (elf_read_implies_exec(&exec_params.hdr, executable_stack))
-		current->personality |= READ_IMPLIES_EXEC;
+		personality |= READ_IMPLIES_EXEC;
+	mm->exec_personality = personality;
+	mm->exec_randomize = false;
+	mm->task_size = TASK_SIZE;
 
-	setup_new_exec(bprm);
+	exec_stage_layout(bprm, tsk);
 
-	set_binfmt(&elf_fdpic_format);
+	/* Load as the new program, which the LSMs check mappings for. */
+	old_cred = override_creds(bprm->cred);
 
-	current->mm->start_code = 0;
-	current->mm->end_code = 0;
-	current->mm->start_stack = 0;
-	current->mm->start_data = 0;
-	current->mm->end_data = 0;
-	current->mm->context.exec_fdpic_loadmap = 0;
-	current->mm->context.interp_fdpic_loadmap = 0;
+	mm->start_code = 0;
+	mm->end_code = 0;
+	mm->start_stack = 0;
+	mm->start_data = 0;
+	mm->end_data = 0;
+	mm->context.exec_fdpic_loadmap = 0;
+	mm->context.interp_fdpic_loadmap = 0;
 
 #ifdef CONFIG_MMU
 	elf_fdpic_arch_lay_out_mm(&exec_params,
 				  &interp_params,
-				  &current->mm->start_stack,
-				  &current->mm->start_brk);
+				  &mm->start_stack,
+				  &mm->start_brk);
 
-	retval = setup_arg_pages(bprm, current->mm->start_stack,
+	retval = setup_arg_pages(bprm, mm->start_stack,
 				 executable_stack);
 	if (retval < 0)
 		goto error;
 #ifdef ARCH_HAS_SETUP_ADDITIONAL_PAGES
-	retval = arch_setup_additional_pages(bprm, current->mm,
+	retval = arch_setup_additional_pages(bprm, mm,
 					     !!interpreter_name);
 	if (retval < 0)
 		goto error;
@@ -390,14 +456,14 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 #endif
 
 	/* load the executable and interpreter into memory */
-	retval = elf_fdpic_map_file(&exec_params, bprm->file, current->mm,
+	retval = elf_fdpic_map_file(&exec_params, bprm->file, mm, tsk,
 				    "executable");
 	if (retval < 0)
 		goto error;
 
 	if (interpreter_name) {
 		retval = elf_fdpic_map_file(&interp_params, interpreter,
-					    current->mm, "interpreter");
+					    mm, tsk, "interpreter");
 		if (retval < 0) {
 			printk(KERN_ERR "Unable to load interpreter\n");
 			goto error;
@@ -409,11 +475,11 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	}
 
 #ifdef CONFIG_MMU
-	if (!current->mm->start_brk)
-		current->mm->start_brk = current->mm->end_data;
+	if (!mm->start_brk)
+		mm->start_brk = mm->end_data;
 
-	current->mm->brk = current->mm->start_brk =
-		PAGE_ALIGN(current->mm->start_brk);
+	mm->brk = mm->start_brk =
+		PAGE_ALIGN(mm->start_brk);
 
 #else
 	/* create a stack area and zero-size brk area */
@@ -423,58 +489,57 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 
 	stack_prot = PROT_READ | PROT_WRITE;
 	if (executable_stack == EXSTACK_ENABLE_X ||
-	    (executable_stack == EXSTACK_DEFAULT && VM_STACK_FLAGS(current->mm, current) & VM_EXEC))
+	    (executable_stack == EXSTACK_DEFAULT && VM_STACK_FLAGS(mm, tsk) & VM_EXEC))
 		stack_prot |= PROT_EXEC;
 
-	current->mm->start_brk = vm_mmap(NULL, 0, stack_size, stack_prot,
+	mm->start_brk = vm_mmap_mm(mm, tsk, NULL, 0, stack_size, stack_prot,
 					 MAP_PRIVATE | MAP_ANONYMOUS |
 					 MAP_UNINITIALIZED | MAP_GROWSDOWN,
 					 0);
 
-	if (IS_ERR_VALUE(current->mm->start_brk)) {
-		retval = current->mm->start_brk;
-		current->mm->start_brk = 0;
+	if (IS_ERR_VALUE(mm->start_brk)) {
+		retval = mm->start_brk;
+		mm->start_brk = 0;
 		goto error;
 	}
 
-	current->mm->brk = current->mm->start_brk;
-	current->mm->context.end_brk = current->mm->start_brk;
-	current->mm->start_stack = current->mm->start_brk + stack_size;
+	mm->brk = mm->start_brk;
+	mm->context.end_brk = mm->start_brk;
+	mm->start_stack = mm->start_brk + stack_size;
 #endif
 
-	retval = create_elf_fdpic_tables(bprm, current->mm, &exec_params,
+	retval = create_elf_fdpic_tables(bprm, mm, &exec_params,
 					 &interp_params);
 	if (retval < 0)
 		goto error;
 
-	kdebug("- start_code  %lx", current->mm->start_code);
-	kdebug("- end_code    %lx", current->mm->end_code);
-	kdebug("- start_data  %lx", current->mm->start_data);
-	kdebug("- end_data    %lx", current->mm->end_data);
-	kdebug("- start_brk   %lx", current->mm->start_brk);
-	kdebug("- brk         %lx", current->mm->brk);
-	kdebug("- start_stack %lx", current->mm->start_stack);
+	kdebug("- start_code  %lx", mm->start_code);
+	kdebug("- end_code    %lx", mm->end_code);
+	kdebug("- start_data  %lx", mm->start_data);
+	kdebug("- end_data    %lx", mm->end_data);
+	kdebug("- start_brk   %lx", mm->start_brk);
+	kdebug("- brk         %lx", mm->brk);
+	kdebug("- start_stack %lx", mm->start_stack);
 
-#ifdef ELF_FDPIC_PLAT_INIT
-	/*
-	 * The ABI may specify that certain registers be set up in special
-	 * ways (on i386 %edx is the address of a DT_FINI function, for
-	 * example.  This macro performs whatever initialization to
-	 * the regs structure is required.
-	 */
-	dynaddr = interp_params.dynamic_addr ?: exec_params.dynamic_addr;
-	ELF_FDPIC_PLAT_INIT(regs, exec_params.map_addr, interp_params.map_addr,
-			    dynaddr);
-#endif
-
-	finalize_exec(bprm);
-	/* everything is now ready... get the userspace context ready to roll */
-	entryaddr = interp_params.entry_addr ?: exec_params.entry_addr;
-	start_thread(regs, entryaddr, current->mm->start_stack);
-
+	loaded = kmalloc_obj(*loaded);
+	retval = -ENOMEM;
+	if (!loaded)
+		goto error;
+	*loaded = (struct elf_fdpic_loaded) {
+		.hdr		 = exec_params.hdr,
+		.entry		 = interp_params.entry_addr ?: exec_params.entry_addr,
+		.exec_map_addr	 = exec_params.map_addr,
+		.interp_map_addr = interp_params.map_addr,
+		.dynamic_addr	 = interp_params.dynamic_addr ?:
+				   exec_params.dynamic_addr,
+	};
+	bprm->commit_data = loaded;
+	bprm->commit = commit_elf_fdpic_binary;
 	retval = 0;
 
 error:
+	if (old_cred)
+		revert_creds(old_cred);
 	if (interpreter) {
 		exe_file_allow_write_access(interpreter);
 		fput(interpreter);
@@ -502,17 +567,25 @@ error:
  * present useful information to the program by shovelling it onto the new
  * process's stack
  */
+/* Store a pointer-sized value in the address space of the new program. */
+static int fdpic_put_ulong(struct mm_struct *mm, unsigned long val,
+			   unsigned long addr)
+{
+	return exec_copy_to_mm(mm, addr, &val, sizeof(val));
+}
+
 static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 				   struct mm_struct *mm,
 				   struct elf_fdpic_params *exec_params,
 				   struct elf_fdpic_params *interp_params)
 {
-	const struct cred *cred = current_cred();
+	const struct cred *cred = bprm->cred;
 	unsigned long sp, csp, nitems;
-	elf_caddr_t __user *argv, *envp;
+	unsigned long argv, envp;
 	size_t platform_len = 0, len;
 	char *k_platform, *k_base_platform;
-	char __user *u_platform, *u_base_platform, *p;
+	char __user *u_platform, *u_base_platform;
+	unsigned long p;
 	int loop;
 	int ei_index;
 	elf_addr_t *elf_info;
@@ -546,7 +619,7 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 		platform_len = strlen(k_platform) + 1;
 		sp -= platform_len;
 		u_platform = (char __user *) sp;
-		if (copy_to_user(u_platform, k_platform, platform_len) != 0)
+		if (exec_copy_to_mm(mm, (unsigned long)u_platform, k_platform, platform_len) != 0)
 			return -EFAULT;
 	}
 
@@ -561,7 +634,7 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 		platform_len = strlen(k_base_platform) + 1;
 		sp -= platform_len;
 		u_base_platform = (char __user *) sp;
-		if (copy_to_user(u_base_platform, k_base_platform, platform_len) != 0)
+		if (exec_copy_to_mm(mm, (unsigned long)u_base_platform, k_base_platform, platform_len) != 0)
 			return -EFAULT;
 	}
 
@@ -573,10 +646,10 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 	sp = (sp - len) & ~7UL;
 	exec_params->map_addr = sp;
 
-	if (copy_to_user((void __user *) sp, exec_params->loadmap, len) != 0)
+	if (exec_copy_to_mm(mm, sp, exec_params->loadmap, len) != 0)
 		return -EFAULT;
 
-	current->mm->context.exec_fdpic_loadmap = (unsigned long) sp;
+	mm->context.exec_fdpic_loadmap = (unsigned long) sp;
 
 	if (interp_params->loadmap) {
 		len = sizeof(struct elf_fdpic_loadmap);
@@ -585,11 +658,11 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 		sp = (sp - len) & ~7UL;
 		interp_params->map_addr = sp;
 
-		if (copy_to_user((void __user *) sp, interp_params->loadmap,
+		if (exec_copy_to_mm(mm, sp, interp_params->loadmap,
 				 len) != 0)
 			return -EFAULT;
 
-		current->mm->context.interp_fdpic_loadmap = (unsigned long) sp;
+		mm->context.interp_fdpic_loadmap = (unsigned long) sp;
 	}
 
 	/* force 16 byte _final_ alignment here for generality */
@@ -667,8 +740,9 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 	if (k_base_platform)
 		NEW_AUX_ENT(AT_BASE_PLATFORM,
 			    (elf_addr_t)(unsigned long)u_base_platform);
+	/* The descriptor is only installed at commit: see fill_execfd_auxv(). */
 	if (bprm->have_execfd)
-		NEW_AUX_ENT(AT_EXECFD, bprm->execfd);
+		NEW_AUX_ENT(AT_EXECFD, -1);
 #undef NEW_AUX_ENT
 	/* AT_NULL is zero; clear the rest too */
 	memset(elf_info, 0, (char *)mm->saved_auxv +
@@ -681,57 +755,60 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 	csp -= ei_index * sizeof(elf_addr_t);
 
 	/* Put the elf_info on the stack in the right place.  */
-	if (copy_to_user((void __user *)csp, mm->saved_auxv,
+	bprm->auxv = csp;
+	if (exec_copy_to_mm(mm, csp, mm->saved_auxv,
 			 ei_index * sizeof(elf_addr_t)))
 		return -EFAULT;
 
 	/* allocate room for argv[] and envv[] */
 	csp -= (bprm->envc + 1) * sizeof(elf_caddr_t);
-	envp = (elf_caddr_t __user *) csp;
+	envp = csp;
 	csp -= (bprm->argc + 1) * sizeof(elf_caddr_t);
-	argv = (elf_caddr_t __user *) csp;
+	argv = csp;
 
 	/* stack argc */
 	csp -= sizeof(unsigned long);
-	if (put_user(bprm->argc, (unsigned long __user *) csp))
+	if (fdpic_put_ulong(mm, bprm->argc, csp))
 		return -EFAULT;
 
 	BUG_ON(csp != sp);
 
 	/* fill in the argv[] array */
 #ifdef CONFIG_MMU
-	current->mm->arg_start = bprm->p;
+	mm->arg_start = bprm->p;
 #else
-	current->mm->arg_start = current->mm->start_stack -
+	mm->arg_start = mm->start_stack -
 		(MAX_ARG_PAGES * PAGE_SIZE - bprm->p);
 #endif
 
-	p = (char __user *) current->mm->arg_start;
+	p = mm->arg_start;
 	for (loop = bprm->argc; loop > 0; loop--) {
-		if (put_user((elf_caddr_t) p, argv++))
+		if (fdpic_put_ulong(mm, p, argv))
 			return -EFAULT;
-		len = strnlen_user(p, MAX_ARG_STRLEN);
+		len = exec_strnlen_mm(mm, p, MAX_ARG_STRLEN);
 		if (!len || len > MAX_ARG_STRLEN)
 			return -EINVAL;
 		p += len;
+		argv += sizeof(elf_caddr_t);
 	}
-	if (put_user(NULL, argv))
+	if (fdpic_put_ulong(mm, 0, argv))
 		return -EFAULT;
-	current->mm->arg_end = (unsigned long) p;
+	mm->arg_end = p;
 
 	/* fill in the envv[] array */
-	current->mm->env_start = (unsigned long) p;
+	mm->env_start = p;
 	for (loop = bprm->envc; loop > 0; loop--) {
-		if (put_user((elf_caddr_t)(unsigned long) p, envp++))
+		if (fdpic_put_ulong(mm, p, envp))
 			return -EFAULT;
-		len = strnlen_user(p, MAX_ARG_STRLEN);
+		len = exec_strnlen_mm(mm, p, MAX_ARG_STRLEN);
 		if (!len || len > MAX_ARG_STRLEN)
 			return -EINVAL;
 		p += len;
+		envp += sizeof(elf_caddr_t);
 	}
-	if (put_user(NULL, envp))
+	if (fdpic_put_ulong(mm, 0, envp))
 		return -EFAULT;
-	current->mm->env_end = (unsigned long) p;
+	mm->env_end = p;
 
 	mm->start_stack = (unsigned long) sp;
 	return 0;
@@ -751,6 +828,7 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 static int elf_fdpic_map_file(struct elf_fdpic_params *params,
 			      struct file *file,
 			      struct mm_struct *mm,
+			      struct task_struct *tsk,
 			      const char *what)
 {
 	struct elf_fdpic_loadmap *loadmap;
@@ -787,13 +865,13 @@ static int elf_fdpic_map_file(struct elf_fdpic_params *params,
 	case ELF_FDPIC_FLAG_CONSTDISP:
 	case ELF_FDPIC_FLAG_CONTIGUOUS:
 #ifndef CONFIG_MMU
-		ret = elf_fdpic_map_file_constdisp_on_uclinux(params, file, mm);
+		ret = elf_fdpic_map_file_constdisp_on_uclinux(params, file, mm, tsk);
 		if (ret < 0)
 			return ret;
 		break;
 #endif
 	default:
-		ret = elf_fdpic_map_file_by_direct_mmap(params, file, mm);
+		ret = elf_fdpic_map_file_by_direct_mmap(params, file, mm, tsk);
 		if (ret < 0)
 			return ret;
 		break;
@@ -868,7 +946,9 @@ static int elf_fdpic_map_file(struct elf_fdpic_params *params,
 
 				tmp = phdr->p_memsz / sizeof(Elf_Dyn);
 				dyn = (Elf_Dyn __user *)params->dynamic_addr;
-				if (get_user(d_tag, &dyn[tmp - 1].d_tag) ||
+				if (access_remote_vm(mm, (unsigned long)&dyn[tmp - 1].d_tag,
+						     &d_tag, sizeof(d_tag),
+						     FOLL_FORCE) != sizeof(d_tag) ||
 				    d_tag != 0)
 					goto dynamic_error;
 				break;
@@ -936,7 +1016,8 @@ dynamic_error:
 static int elf_fdpic_map_file_constdisp_on_uclinux(
 	struct elf_fdpic_params *params,
 	struct file *file,
-	struct mm_struct *mm)
+	struct mm_struct *mm,
+	struct task_struct *tsk)
 {
 	struct elf_fdpic_loadseg *seg;
 	struct elf_phdr *phdr;
@@ -960,7 +1041,7 @@ static int elf_fdpic_map_file_constdisp_on_uclinux(
 	}
 
 	/* allocate one big anon block for everything */
-	maddr = vm_mmap(NULL, load_addr, top - base,
+	maddr = vm_mmap_mm(mm, tsk, NULL, load_addr, top - base,
 			PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, 0);
 	if (IS_ERR_VALUE(maddr))
 		return (int) maddr;
@@ -989,8 +1070,7 @@ static int elf_fdpic_map_file_constdisp_on_uclinux(
 
 		/* clear any space allocated but not loaded */
 		if (phdr->p_filesz < phdr->p_memsz) {
-			if (clear_user((void *) (seg->addr + phdr->p_filesz),
-				       phdr->p_memsz - phdr->p_filesz))
+			if (exec_clear_mm(mm, seg->addr + phdr->p_filesz, phdr->p_memsz - phdr->p_filesz))
 				return -EFAULT;
 		}
 
@@ -1020,7 +1100,8 @@ static int elf_fdpic_map_file_constdisp_on_uclinux(
  */
 static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *params,
 					     struct file *file,
-					     struct mm_struct *mm)
+					     struct mm_struct *mm,
+					     struct task_struct *tsk)
 {
 	struct elf_fdpic_loadseg *seg;
 	struct elf_phdr *phdr;
@@ -1094,7 +1175,7 @@ static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *params,
 
 		/* create the mapping */
 		disp = phdr->p_vaddr & ~PAGE_MASK;
-		maddr = vm_mmap(file, maddr, phdr->p_memsz + disp, prot, flags,
+		maddr = vm_mmap_mm(mm, tsk, file, maddr, phdr->p_memsz + disp, prot, flags,
 				phdr->p_offset - disp);
 
 		kdebug("mmap[%d] <file> sz=%llx pr=%x fl=%x of=%llx --> %08lx",
@@ -1121,7 +1202,7 @@ static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *params,
 		 * PT_LOAD */
 		if (prot & PROT_WRITE && disp > 0) {
 			kdebug("clear[%d] ad=%lx sz=%lx", loop, maddr, disp);
-			if (clear_user((void __user *) maddr, disp))
+			if (exec_clear_mm(mm, maddr, disp))
 				return -EFAULT;
 			maddr += disp;
 		}
@@ -1141,7 +1222,7 @@ static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *params,
 			unsigned long xmaddr;
 
 			flags |= MAP_FIXED | MAP_ANONYMOUS;
-			xmaddr = vm_mmap(NULL, xaddr, excess - excess1,
+			xmaddr = vm_mmap_mm(mm, tsk, NULL, xaddr, excess - excess1,
 					 prot, flags, 0);
 
 			kdebug("mmap[%d] <anon>"
@@ -1156,8 +1237,7 @@ static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *params,
 		if (prot & PROT_WRITE && excess1 > 0) {
 			kdebug("clear[%d] ad=%lx sz=%lx",
 			       loop, maddr + phdr->p_filesz, excess1);
-			if (clear_user((void __user *) maddr + phdr->p_filesz,
-				       excess1))
+			if (exec_clear_mm(mm, maddr + phdr->p_filesz, excess1))
 				return -EFAULT;
 		}
 
@@ -1166,7 +1246,7 @@ static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *params,
 			kdebug("clear[%d] ad=%llx sz=%lx", loop,
 			       (unsigned long long) maddr + phdr->p_filesz,
 			       excess);
-			if (clear_user((void *) maddr + phdr->p_filesz, excess))
+			if (exec_clear_mm(mm, maddr + phdr->p_filesz, excess))
 				return -EFAULT;
 		}
 #endif

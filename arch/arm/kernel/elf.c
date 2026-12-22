@@ -126,8 +126,6 @@ void elf_fdpic_arch_lay_out_mm(struct elf_fdpic_params *exec_params,
 			       unsigned long *start_stack,
 			       unsigned long *start_brk)
 {
-	elf_set_personality(current, &exec_params->hdr);
-
 	exec_params->load_addr = 0x8000;
 	interp_params->load_addr = ELF_ET_DYN_BASE;
 	*start_stack = TASK_SIZE - SZ_16M;

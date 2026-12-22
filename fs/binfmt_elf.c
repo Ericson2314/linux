@@ -50,6 +50,7 @@
 #include <linux/rseq.h>
 #include <asm/param.h>
 #include <asm/page.h>
+#include "elf_execfd.h"
 
 #ifndef ELF_COMPAT
 #define ELF_COMPAT 0
@@ -68,25 +69,6 @@
 #endif
 
 static int load_elf_binary(struct linux_binprm *bprm);
-
-/*
- * Fill in AT_EXECFD once begin_new_exec() has installed the descriptor, when
- * the tables were written before it.
- */
-static int fill_execfd_auxv(struct linux_binprm *bprm, struct mm_struct *mm)
-{
-	elf_addr_t *auxv = (elf_addr_t *)mm->saved_auxv;
-	int i;
-
-	for (i = 0; auxv[i] != AT_NULL; i += 2) {
-		if (auxv[i] != AT_EXECFD)
-			continue;
-		auxv[i + 1] = bprm->execfd;
-		return exec_copy_to_mm(mm, bprm->auxv + (i + 1) * sizeof(*auxv),
-				       &auxv[i + 1], sizeof(*auxv));
-	}
-	return 0;
-}
 
 /* Whether a program is a 32-bit one on a 64-bit kernel. */
 static inline bool elf_is_compat(const struct elfhdr *ex)
