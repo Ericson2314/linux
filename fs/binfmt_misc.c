@@ -585,41 +585,18 @@ static int build_interp_argv(struct linux_binprm *bprm, const char *interpreter,
 	if (bprm->interp_flags & BINPRM_FLAGS_PATH_INACCESSIBLE)
 		return -ENOENT;
 
+	retval = bprm_run_by(bprm, interpreter, bprm->bpf_interp_arg,
+			     flags & MISC_FMT_PRESERVE_ARGV0);
+	if (retval)
+		return retval;
+
 	/* The entry's own choice - not one accumulated from an earlier level. */
-	if (flags & MISC_FMT_PRESERVE_ARGV0) {
+	if (flags & MISC_FMT_PRESERVE_ARGV0)
 		bprm->interp_flags |= BINPRM_FLAGS_PRESERVE_ARGV0;
-	} else {
-		retval = remove_arg_zero(bprm);
-		if (retval)
-			return retval;
-	}
 
-	/* make the binary the last argument to the interpreter */
-	retval = copy_string_kernel(bprm->interp, bprm);
-	if (retval < 0)
-		return retval;
-	bprm->argc++;
-
-	/*
-	 * A single optional argument to the interpreter, inserted between it
-	 * and the binary just like the argument of a #! interpreter line.
-	 */
-	if (bprm->bpf_interp_arg) {
-		retval = copy_string_kernel(bprm->bpf_interp_arg, bprm);
-		if (retval < 0)
-			return retval;
-		bprm->argc++;
-		/* Consumed - don't let it leak into a nested interpreter's argv. */
-		kfree(bprm->bpf_interp_arg);
-		bprm->bpf_interp_arg = NULL;
-	}
-
-	/* add the interp as argv[0] */
-	retval = copy_string_kernel(interpreter, bprm);
-	if (retval < 0)
-		return retval;
-	bprm->argc++;
-
+	/* Consumed - don't let it leak into a nested interpreter's argv. */
+	kfree(bprm->bpf_interp_arg);
+	bprm->bpf_interp_arg = NULL;
 	return 0;
 }
 

@@ -543,7 +543,7 @@ out:
 /*
  * Copy and argument/environment string from the kernel to the processes stack.
  */
-int copy_string_kernel(const char *arg, struct linux_binprm *bprm)
+static int copy_string_kernel(const char *arg, struct linux_binprm *bprm)
 {
 	int len = strnlen(arg, MAX_ARG_STRLEN) + 1 /* terminating NUL */;
 	unsigned long pos = bprm->p;
@@ -578,7 +578,6 @@ int copy_string_kernel(const char *arg, struct linux_binprm *bprm)
 
 	return 0;
 }
-EXPORT_SYMBOL(copy_string_kernel);
 
 static int copy_strings_kernel(int argc, const char *const *argv,
 			       struct linux_binprm *bprm)
@@ -1880,7 +1879,7 @@ static int prepare_binprm(struct linux_binprm *bprm)
  * points to; chop off the first by relocating brpm->p to right after
  * the first '\0' encountered.
  */
-int remove_arg_zero(struct linux_binprm *bprm)
+static int remove_arg_zero(struct linux_binprm *bprm)
 {
 	unsigned long offset;
 	char *kaddr;
@@ -1909,7 +1908,43 @@ int remove_arg_zero(struct linux_binprm *bprm)
 
 	return 0;
 }
-EXPORT_SYMBOL(remove_arg_zero);
+
+/**
+ * bprm_run_by - have an interpreter run the program
+ * @bprm: the program, whose name so far is @bprm->interp
+ * @interp: the interpreter, which becomes argv[0]
+ * @arg: an argument for it, or NULL
+ * @keep_argv0: pass the program's own argv[0] on after its name
+ *
+ * The arguments become @interp, @arg, the name of the program, and the
+ * program's arguments, normally without its argv[0].
+ *
+ * Return: 0 on success, a negative error code on failure
+ */
+int bprm_run_by(struct linux_binprm *bprm, const char *interp, const char *arg,
+		bool keep_argv0)
+{
+	/* In reverse order, because of how the arguments are stored. */
+	const char *const args[] = { bprm->interp, arg, interp };
+	int i, retval;
+
+	if (!keep_argv0) {
+		retval = remove_arg_zero(bprm);
+		if (retval)
+			return retval;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(args); i++) {
+		if (!args[i])
+			continue;
+		retval = copy_string_kernel(args[i], bprm);
+		if (retval < 0)
+			return retval;
+		bprm->argc++;
+	}
+	return 0;
+}
+EXPORT_SYMBOL(bprm_run_by);
 
 /*
  * cycle the list of binary formats handler, until one recognizes the image

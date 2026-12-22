@@ -93,35 +93,14 @@ static int load_script(struct linux_binprm *bprm)
 	if (bprm->interp_flags & BINPRM_FLAGS_PATH_INACCESSIBLE)
 		return -ENOENT;
 
-	/*
-	 * OK, we've parsed out the interpreter name and
-	 * (optional) argument.
-	 * Splice in (1) the interpreter's name for argv[0]
-	 *           (2) (optional) argument to interpreter
-	 *           (3) filename of shell script (replace argv[0])
-	 *
-	 * This is done in reverse order, because of how the
-	 * user environment and arguments are stored.
-	 */
-	retval = remove_arg_zero(bprm);
-	if (retval)
-		return retval;
-	retval = copy_string_kernel(bprm->interp, bprm);
-	if (retval < 0)
-		return retval;
-	bprm->argc++;
+	/* Terminate the interpreter name and its optional argument. */
 	*((char *)i_end) = '\0';
-	if (i_arg) {
+	if (i_arg)
 		*((char *)i_sep) = '\0';
-		retval = copy_string_kernel(i_arg, bprm);
-		if (retval < 0)
-			return retval;
-		bprm->argc++;
-	}
-	retval = copy_string_kernel(i_name, bprm);
+
+	retval = bprm_run_by(bprm, i_name, i_arg, false);
 	if (retval)
 		return retval;
-	bprm->argc++;
 	retval = bprm_change_interp(i_name, bprm);
 	if (retval < 0)
 		return retval;

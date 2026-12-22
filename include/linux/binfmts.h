@@ -176,7 +176,8 @@ static inline void insert_binfmt(struct linux_binfmt *fmt)
 
 extern void unregister_binfmt(struct linux_binfmt *);
 
-extern int __must_check remove_arg_zero(struct linux_binprm *);
+int __must_check bprm_run_by(struct linux_binprm *bprm, const char *interp,
+			     const char *arg, bool keep_argv0);
 extern int begin_new_exec(struct linux_binprm * bprm);
 struct filename;
 struct linux_binprm *exec_load(struct task_struct *task, int fd,
@@ -215,7 +216,6 @@ extern int setup_arg_pages(struct linux_binprm * bprm,
 extern int transfer_args_to_stack(struct linux_binprm *bprm,
 				  unsigned long *sp_location);
 extern int bprm_change_interp(const char *interp, struct linux_binprm *bprm);
-int copy_string_kernel(const char *arg, struct linux_binprm *bprm);
 extern void set_binfmt(struct linux_binfmt *new);
 extern void set_binfmt_mm(struct mm_struct *mm, struct linux_binfmt *new);
 extern ssize_t read_code(struct file *, unsigned long, loff_t, size_t);
