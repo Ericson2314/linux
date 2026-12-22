@@ -259,6 +259,7 @@ static struct fs_context *alloc_fs_context(struct file_system_type *fs_type,
 				      struct dentry *reference,
 				      unsigned int sb_flags,
 				      unsigned int sb_flags_mask,
+				      struct user_namespace *user_ns,
 				      enum fs_context_purpose purpose)
 {
 	struct fs_context *fc;
@@ -278,18 +279,10 @@ static struct fs_context *alloc_fs_context(struct file_system_type *fs_type,
 
 	mutex_init(&fc->uapi_mutex);
 
-	switch (purpose) {
-	case FS_CONTEXT_FOR_MOUNT:
-		fc->user_ns = get_user_ns(fc->cred->user_ns);
-		break;
-	case FS_CONTEXT_FOR_SUBMOUNT:
-		fc->user_ns = get_user_ns(reference->d_sb->s_user_ns);
-		break;
-	case FS_CONTEXT_FOR_RECONFIGURE:
+	fc->user_ns = get_user_ns(user_ns);
+	if (purpose == FS_CONTEXT_FOR_RECONFIGURE) {
 		atomic_inc(&reference->d_sb->s_active);
-		fc->user_ns = get_user_ns(reference->d_sb->s_user_ns);
 		fc->root = dget(reference);
-		break;
 	}
 
 	ret = fc->fs_type->init_fs_context(fc);
@@ -306,8 +299,8 @@ err_fc:
 struct fs_context *fs_context_for_mount(struct file_system_type *fs_type,
 					unsigned int sb_flags)
 {
-	return alloc_fs_context(fs_type, NULL, sb_flags, 0,
-					FS_CONTEXT_FOR_MOUNT);
+	return alloc_fs_context(fs_type, NULL, sb_flags, 0, current_user_ns(),
+				FS_CONTEXT_FOR_MOUNT);
 }
 EXPORT_SYMBOL(fs_context_for_mount);
 
@@ -320,7 +313,8 @@ struct fs_context *fs_context_for_reconfigure(struct dentry *dentry,
 		return ERR_PTR(-EINVAL);
 
 	return alloc_fs_context(dentry->d_sb->s_type, dentry, sb_flags,
-				sb_flags_mask, FS_CONTEXT_FOR_RECONFIGURE);
+				sb_flags_mask, dentry->d_sb->s_user_ns,
+				FS_CONTEXT_FOR_RECONFIGURE);
 }
 
 /**
@@ -337,7 +331,9 @@ struct fs_context *fs_context_for_submount(struct file_system_type *type,
 	struct fs_context *fc;
 	int ret;
 
-	fc = alloc_fs_context(type, reference, 0, 0, FS_CONTEXT_FOR_SUBMOUNT);
+	fc = alloc_fs_context(type, reference, 0, 0,
+			      reference->d_sb->s_user_ns,
+			      FS_CONTEXT_FOR_SUBMOUNT);
 	if (IS_ERR(fc))
 		return fc;
 
