@@ -63,7 +63,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm,
 		return -EINTR;
 
 #ifdef CONFIG_64BIT
-	if (!is_compat_task()) {
+	if (!mm_is_compat(mm, bprm->task)) {
 		vdso_text_len = &vdso64_end - &vdso64_start;
 		vdso_mapping = &vdso64_mapping;
 	} else

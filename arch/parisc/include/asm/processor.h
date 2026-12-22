@@ -24,9 +24,17 @@
 
 #define HAVE_ARCH_PICK_MMAP_LAYOUT
 
-#define TASK_SIZE_OF(tsk)       ((tsk)->thread.task_size)
-#define TASK_SIZE	        TASK_SIZE_OF(current)
-#define TASK_UNMAPPED_BASE      (current->thread.map_base)
+#define TASK_SIZE_ABI(compat)	\
+	((compat) ? DEFAULT_TASK_SIZE32 : DEFAULT_TASK_SIZE)
+#define TASK_SIZE_OF(tsk)	\
+	TASK_SIZE_ABI(test_tsk_thread_flag(tsk, TIF_32BIT))
+#define TASK_SIZE		TASK_SIZE_OF(current)
+#define TASK_UNMAPPED_BASE_ABI(compat) \
+	((compat) ? DEFAULT_MAP_BASE32 : DEFAULT_MAP_BASE)
+#define TASK_UNMAPPED_BASE	\
+	TASK_UNMAPPED_BASE_ABI(test_thread_flag(TIF_32BIT))
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) \
+	TASK_UNMAPPED_BASE_ABI(mm_is_compat(mm, tsk))
 
 #define DEFAULT_TASK_SIZE32	(0xFFF00000UL)
 #define DEFAULT_MAP_BASE32	(0x40000000UL)
@@ -43,12 +51,16 @@
  * prumpf */
 
 #define STACK_TOP	TASK_SIZE
+#define STACK_TOP_MM(mm, tsk)	mm_task_size(mm, tsk)
 #define STACK_TOP_MAX	DEFAULT_TASK_SIZE
 
 #ifndef __ASSEMBLER__
 
 struct rlimit;
-unsigned long mmap_upper_limit(const struct rlimit *rlim_stack);
+struct mm_struct;
+struct task_struct;
+unsigned long mmap_upper_limit(struct mm_struct *mm, struct task_struct *tsk,
+			       const struct rlimit *rlim_stack);
 unsigned long calc_max_stack_size(unsigned long stack_max);
 
 /*
@@ -104,8 +116,6 @@ extern int time_keeper_id;		/* CPU used for timekeeping */
 
 struct thread_struct {
 	struct pt_regs regs;
-	unsigned long  task_size;
-	unsigned long  map_base;
 	unsigned long  flags;
 }; 
 
@@ -141,8 +151,6 @@ struct thread_struct {
 			.iaoq	= { 0, }, \
 			.cr27	= 0, \
 		}, \
-	.task_size	= DEFAULT_TASK_SIZE, \
-	.map_base	= DEFAULT_MAP_BASE, \
 	.flags		= 0 \
 	}
 

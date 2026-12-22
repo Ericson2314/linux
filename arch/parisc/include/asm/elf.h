@@ -235,8 +235,6 @@ typedef unsigned long elf_greg_t;
 ({	\
 	set_personality(ELF_PERSONALITY(ex, current->personality)); \
 	clear_thread_flag(TIF_32BIT); \
-	current->thread.map_base = DEFAULT_MAP_BASE; \
-	current->thread.task_size = DEFAULT_TASK_SIZE; \
  })
 
 #endif /* ! ELF_CLASS */
@@ -244,11 +242,10 @@ typedef unsigned long elf_greg_t;
 #define COMPAT_ELF_PERSONALITY(ex, pers)	(pers)
 #define COMPAT_SET_PERSONALITY(ex) \
 ({	\
-	if ((ex).e_ident[EI_CLASS] == ELFCLASS32) { \
+	if ((ex).e_ident[EI_CLASS] == ELFCLASS32) \
 		set_thread_flag(TIF_32BIT); \
-		current->thread.map_base = DEFAULT_MAP_BASE32; \
-		current->thread.task_size = DEFAULT_TASK_SIZE32; \
-	} else clear_thread_flag(TIF_32BIT); \
+	else \
+		clear_thread_flag(TIF_32BIT); \
  })
 
 /*
@@ -343,6 +340,8 @@ struct pt_regs;	/* forward declaration... */
   */
 
 #define ELF_ET_DYN_BASE         (TASK_UNMAPPED_BASE + 0x01000000)
+#define ELF_ET_DYN_BASE_MM(mm, tsk) \
+	(TASK_UNMAPPED_BASE_MM(mm, tsk) + 0x01000000)
 
 /* This yields a mask that user programs can use to figure out what
    instruction set this CPU supports.  This could be done in user space,

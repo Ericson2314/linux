@@ -78,33 +78,34 @@ unsigned long calc_max_stack_size(unsigned long stack_max)
 
 /*
  * When called from arch_get_unmapped_area(), rlim_stack will be NULL,
- * indicating that "current" should be used instead of a passed-in
+ * indicating that that of @tsk should be used instead of a passed-in
  * value from the exec bprm as done with arch_pick_mmap_layout().
  */
-unsigned long mmap_upper_limit(const struct rlimit *rlim_stack)
+unsigned long mmap_upper_limit(struct mm_struct *mm, struct task_struct *tsk,
+			       const struct rlimit *rlim_stack)
 {
 	unsigned long stack_base;
 
 	/* Limit stack size - see setup_arg_pages() in fs/exec.c */
 	stack_base = rlim_stack ? rlim_stack->rlim_max
-				: rlimit_max(RLIMIT_STACK);
+				: task_rlimit_max(tsk, RLIMIT_STACK);
 
 	stack_base = calc_max_stack_size(stack_base);
 
 	/* Add space for stack randomization. */
-	if (current->flags & PF_RANDOMIZE)
+	if (mm_randomize(mm, tsk))
 		stack_base += (STACK_RND_MASK << PAGE_SHIFT);
 
-	return PAGE_ALIGN(STACK_TOP - stack_base);
+	return PAGE_ALIGN(STACK_TOP_MM(mm, tsk) - stack_base);
 }
 
 enum mmap_allocation_direction {UP, DOWN};
 
-static unsigned long arch_get_unmapped_area_common(struct file *filp,
+static unsigned long arch_get_unmapped_area_common(struct mm_struct *mm,
+	struct task_struct *tsk, struct file *filp,
 	unsigned long addr, unsigned long len, unsigned long pgoff,
 	unsigned long flags, enum mmap_allocation_direction dir)
 {
-	struct mm_struct *mm = current->mm;
 	struct vm_area_struct *vma, *prev;
 	unsigned long filp_pgoff;
 	int do_color_align;
@@ -112,7 +113,7 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 		.length = len
 	};
 
-	if (unlikely(len > TASK_SIZE))
+	if (unlikely(len > mm_task_size(mm, tsk)))
 		return -ENOMEM;
 
 	do_color_align = 0;
@@ -122,7 +123,7 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 
 	if (flags & MAP_FIXED) {
 		/* Even MAP_FIXED mappings must reside within TASK_SIZE */
-		if (TASK_SIZE - len < addr)
+		if (mm_task_size(mm, tsk) - len < addr)
 			return -EINVAL;
 
 		if ((flags & MAP_SHARED) && filp &&
@@ -139,7 +140,7 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 			addr = PAGE_ALIGN(addr);
 
 		vma = find_vma_prev(mm, addr, &prev);
-		if (TASK_SIZE - len >= addr &&
+		if (mm_task_size(mm, tsk) - len >= addr &&
 		    (!vma || addr + len <= vm_start_gap(vma)) &&
 		    (!prev || addr >= vm_end_gap(prev)))
 			return addr;
@@ -152,7 +153,7 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 		info.flags = VM_UNMAPPED_AREA_TOPDOWN;
 		info.low_limit = PAGE_SIZE;
 		info.high_limit = mm->mmap_base;
-		addr = vm_unmapped_area(current->mm, &info);
+		addr = vm_unmapped_area(mm, &info);
 		if (!(addr & ~PAGE_MASK))
 			return addr;
 		VM_BUG_ON(addr != -ENOMEM);
@@ -166,8 +167,8 @@ static unsigned long arch_get_unmapped_area_common(struct file *filp,
 	}
 
 	info.low_limit = mm->mmap_base;
-	info.high_limit = mmap_upper_limit(NULL);
-	return vm_unmapped_area(current->mm, &info);
+	info.high_limit = mmap_upper_limit(mm, tsk, NULL);
+	return vm_unmapped_area(mm, &info);
 }
 
 unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *tsk,
@@ -175,7 +176,7 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *t
 	unsigned long len, unsigned long pgoff, unsigned long flags,
 	vm_flags_t vm_flags)
 {
-	return arch_get_unmapped_area_common(filp,
+	return arch_get_unmapped_area_common(mm, tsk, filp,
 			addr, len, pgoff, flags, UP);
 }
 
@@ -184,7 +185,7 @@ unsigned long arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_s
 	unsigned long addr, unsigned long len, unsigned long pgoff,
 	unsigned long flags, vm_flags_t vm_flags)
 {
-	return arch_get_unmapped_area_common(filp,
+	return arch_get_unmapped_area_common(mm, tsk, filp,
 			addr, len, pgoff, flags, DOWN);
 }
 
