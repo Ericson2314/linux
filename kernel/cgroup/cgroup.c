@@ -7131,59 +7131,25 @@ static void cgroup_fork_child_unlock(struct task_struct *child)
 		up_read(&child->signal->cgroup_threadgroup_rwsem);
 }
 
-/**
- * cgroup_css_set_fork - find or create a css_set for a child process
- * @kargs: the arguments passed to create the child process
- *
- * This functions finds or creates a new css_set which the child
- * process will be attached to in cgroup_post_fork(). By default,
- * the child process will be given the same css_set as its parent.
- *
- * If CLONE_INTO_CGROUP is specified this function will try to find an
- * existing css_set which includes the requested cgroup and if not create
- * a new css_set that the child will be attached to later. If this function
- * succeeds it will hold cgroup_threadgroup_rwsem on return. If
- * CLONE_INTO_CGROUP is requested this function will grab cgroup mutex
- * before grabbing cgroup_threadgroup_rwsem and will hold a reference
- * to the target cgroup.
+/*
+ * The css_set of a process that @src, that of current, spawns into the cgroup
+ * that @file refers to, if current may do so. Stores the cgroup in @cgrp. The
+ * caller has to put both.
  */
-static int cgroup_css_set_fork(struct kernel_clone_args *kargs)
-	__acquires(&cgroup_mutex) __acquires(&cgroup_threadgroup_rwsem)
+static struct css_set *css_set_spawn_into(struct css_set *src,
+					  struct file *file, bool threadgroup,
+					  struct cgroup **cgrp)
 {
-	int ret;
-	struct cgroup *dst_cgrp = NULL;
+	struct cgroup *dst_cgrp;
+	struct super_block *sb = file->f_path.dentry->d_sb;
 	struct css_set *cset;
-	struct super_block *sb;
+	int ret;
 
-	if (kargs->flags & CLONE_INTO_CGROUP)
-		cgroup_lock();
+	lockdep_assert_held(&cgroup_mutex);
 
-	cgroup_threadgroup_change_begin(current);
-
-	spin_lock_irq(&css_set_lock);
-	cset = task_css_set(current);
-	get_css_set(cset);
-	kargs->kill_seq = cset->dfl_cgrp->kill_seq;
-	spin_unlock_irq(&css_set_lock);
-
-	if (!(kargs->flags & CLONE_INTO_CGROUP)) {
-		kargs->cset = cset;
-		return 0;
-	}
-
-	CLASS(fd_raw, f)(kargs->cgroup);
-	if (fd_empty(f)) {
-		ret = -EBADF;
-		goto err;
-	}
-	sb = fd_file(f)->f_path.dentry->d_sb;
-
-	dst_cgrp = cgroup_get_from_file(fd_file(f));
-	if (IS_ERR(dst_cgrp)) {
-		ret = PTR_ERR(dst_cgrp);
-		dst_cgrp = NULL;
-		goto err;
-	}
+	dst_cgrp = cgroup_get_from_file(file);
+	if (IS_ERR(dst_cgrp))
+		return ERR_CAST(dst_cgrp);
 
 	if (cgroup_is_dead(dst_cgrp)) {
 		ret = -ENODEV;
@@ -7213,18 +7179,77 @@ static int cgroup_css_set_fork(struct kernel_clone_args *kargs)
 	 * cgroup.procs of the cgroup indicated by @dfd_cgroup. This allows us
 	 * to always use the caller's credentials.
 	 */
-	ret = cgroup_attach_permissions(cset->dfl_cgrp, dst_cgrp, sb,
-					!(kargs->flags & CLONE_THREAD),
+	ret = cgroup_attach_permissions(src->dfl_cgrp, dst_cgrp, sb,
+					threadgroup,
 					current->nsproxy->cgroup_ns);
 	if (ret)
 		goto err;
 
-	kargs->cset = find_css_set(cset, dst_cgrp, false);
-	if (!kargs->cset) {
+	cset = find_css_set(src, dst_cgrp, false);
+	if (!cset) {
 		ret = -ENOMEM;
 		goto err;
 	}
+	*cgrp = dst_cgrp;
+	return cset;
 
+err:
+	cgroup_put(dst_cgrp);
+	return ERR_PTR(ret);
+}
+
+/**
+ * cgroup_css_set_fork - find or create a css_set for a child process
+ * @kargs: the arguments passed to create the child process
+ *
+ * This functions finds or creates a new css_set which the child
+ * process will be attached to in cgroup_post_fork(). By default,
+ * the child process will be given the same css_set as its parent.
+ *
+ * If CLONE_INTO_CGROUP is specified this function will try to find an
+ * existing css_set which includes the requested cgroup and if not create
+ * a new css_set that the child will be attached to later. If this function
+ * succeeds it will hold cgroup_threadgroup_rwsem on return. If
+ * CLONE_INTO_CGROUP is requested this function will grab cgroup mutex
+ * before grabbing cgroup_threadgroup_rwsem and will hold a reference
+ * to the target cgroup.
+ */
+static int cgroup_css_set_fork(struct kernel_clone_args *kargs)
+	__acquires(&cgroup_mutex) __acquires(&cgroup_threadgroup_rwsem)
+{
+	int ret;
+	struct cgroup *dst_cgrp;
+	struct css_set *cset, *dst_cset;
+
+	if (kargs->flags & CLONE_INTO_CGROUP)
+		cgroup_lock();
+
+	cgroup_threadgroup_change_begin(current);
+
+	spin_lock_irq(&css_set_lock);
+	cset = task_css_set(current);
+	get_css_set(cset);
+	kargs->kill_seq = cset->dfl_cgrp->kill_seq;
+	spin_unlock_irq(&css_set_lock);
+
+	if (!(kargs->flags & CLONE_INTO_CGROUP)) {
+		kargs->cset = cset;
+		return 0;
+	}
+
+	CLASS(fd_raw, f)(kargs->cgroup);
+	if (fd_empty(f)) {
+		ret = -EBADF;
+		goto err;
+	}
+	dst_cset = css_set_spawn_into(cset, fd_file(f),
+				      !(kargs->flags & CLONE_THREAD), &dst_cgrp);
+	if (IS_ERR(dst_cset)) {
+		ret = PTR_ERR(dst_cset);
+		goto err;
+	}
+
+	kargs->cset = dst_cset;
 	put_css_set(cset);
 	kargs->cgrp = dst_cgrp;
 	kargs->kill_seq = dst_cgrp->kill_seq;
@@ -7233,11 +7258,7 @@ static int cgroup_css_set_fork(struct kernel_clone_args *kargs)
 err:
 	cgroup_threadgroup_change_end(current);
 	cgroup_unlock();
-	if (dst_cgrp)
-		cgroup_put(dst_cgrp);
 	put_css_set(cset);
-	if (kargs->cset)
-		put_css_set(kargs->cset);
 	return ret;
 }
 
