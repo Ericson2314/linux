@@ -287,8 +287,16 @@ extern u32 elf_hwcap2;
  *   https://lkml.kernel.org/r/20190418055759.GA3155@mellanox.com
  *
  */
-#define elf_read_implies_exec(ex, executable_stack)	\
-	(mmap_is_ia32() && executable_stack == EXSTACK_DEFAULT)
+/*
+ * The image is 32-bit when it is loaded by the 32-bit kernel or, as ia32 or
+ * x32, through compat ELF: exactly when mmap_is_ia32() holds once its
+ * personality is set.
+ */
+#define elf_read_implies_exec(ex, executable_stack)			\
+	((IS_ENABLED(CONFIG_X86_32) ||					\
+	  (IS_ENABLED(CONFIG_COMPAT) &&				\
+	   (ex).e_ident[EI_CLASS] == ELFCLASS32)) &&			\
+	 executable_stack == EXSTACK_DEFAULT)
 
 struct task_struct;
 
