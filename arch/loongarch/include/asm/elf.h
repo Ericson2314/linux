@@ -337,6 +337,7 @@ extern const char *__elf_platform;
  */
 
 #define ELF_ET_DYN_BASE		(TASK_SIZE / 3 * 2)
+#define ELF_ET_DYN_BASE_MM(mm, tsk) (mm_task_size(mm, tsk) / 3 * 2)
 
 /* update AT_VECTOR_SIZE_ARCH if the number of NEW_AUX_ENT entries changes */
 #define ARCH_DLINFO							\

@@ -320,19 +320,17 @@ unknown:
 	return -EINVAL;
 }
 
-unsigned long stack_top(void)
+unsigned long stack_top(struct mm_struct *mm, struct task_struct *tsk)
 {
-	unsigned long top = TASK_SIZE & PAGE_MASK;
+	unsigned long top = mm_task_size(mm, tsk) & PAGE_MASK;
 
-	if (current->thread.vdso) {
-		/* Space for the VDSO & data page */
-		top -= PAGE_ALIGN(current->thread.vdso->size);
-		top -= VVAR_SIZE;
+	/* Space for the VDSO & data page */
+	top -= PAGE_ALIGN(vdso_info.size);
+	top -= VVAR_SIZE;
 
-		/* Space to randomize the VDSO base */
-		if (current->flags & PF_RANDOMIZE)
-			top -= VDSO_RANDOMIZE_SIZE;
-	}
+	/* Space to randomize the VDSO base */
+	if (mm_randomize(mm, tsk))
+		top -= VDSO_RANDOMIZE_SIZE;
 
 	return top;
 }

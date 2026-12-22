@@ -67,7 +67,7 @@ subsys_initcall(init_vdso);
 
 static unsigned long vdso_base(struct linux_binprm *bprm, struct mm_struct *mm)
 {
-	unsigned long base = STACK_TOP;
+	unsigned long base = STACK_TOP_MM(mm, bprm->task);
 
 	if (mm_randomize(mm, bprm->task)) {
 		base += get_random_u32_below(VDSO_RANDOMIZE_SIZE);

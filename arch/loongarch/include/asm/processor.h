@@ -45,14 +45,18 @@
 
 #define VDSO_RANDOMIZE_SIZE	(TASK_IS_32BIT_ADDR ? SZ_1M : SZ_64M)
 
-unsigned long stack_top(void);
-#define STACK_TOP stack_top()
+struct mm_struct;
+struct task_struct;
+unsigned long stack_top(struct mm_struct *mm, struct task_struct *tsk);
+#define STACK_TOP stack_top(current->mm, current)
+#define STACK_TOP_MM(mm, tsk) stack_top(mm, tsk)
 
 /*
  * This decides where the kernel will search for a free chunk of vm
  * space during mmap's.
  */
 #define TASK_UNMAPPED_BASE PAGE_ALIGN(TASK_SIZE / 3)
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) PAGE_ALIGN(mm_task_size(mm, tsk) / 3)
 
 #define FPU_REG_WIDTH		256
 #define FPU_ALIGN		__attribute__((aligned(32)))
