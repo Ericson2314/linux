@@ -3243,7 +3243,7 @@ int do_brk_flags(struct mm_struct *mm, struct task_struct *tsk,
 	 * Check against address space limits by the changed size
 	 * Note: This happens *after* clearing old mappings in some code paths.
 	 */
-	vma_flags_set_mask(&vma_flags, VMA_DATA_DEFAULT_FLAGS);
+	vma_flags_set_mask(&vma_flags, VMA_DATA_DEFAULT_FLAGS(mm, tsk));
 	vma_flags_set(&vma_flags, VMA_ACCOUNT_BIT);
 	vma_flags_set_mask(&vma_flags, mm->def_vma_flags);
 

@@ -117,7 +117,8 @@ int create_init_stack_vma(struct mm_struct *mm, struct vm_area_struct **vmap,
 	int err;
 
 	/* VMA_STACK_FLAGS and VMA_STACK_INCOMPLETE_SETUP must not overlap. */
-	VM_WARN_ON_ONCE(vma_flags_test_any_mask(&flags, VMA_STACK_FLAGS));
+	VM_WARN_ON_ONCE(vma_flags_test_any_mask(&flags,
+						 VMA_STACK_FLAGS(mm, current)));
 
 	vma = vm_area_alloc(mm);
 	if (!vma)
@@ -136,7 +137,7 @@ int create_init_stack_vma(struct mm_struct *mm, struct vm_area_struct **vmap,
 	if (err)
 		goto err_ksm;
 
-	vma_flags_set_mask(&flags, VMA_STACK_FLAGS);
+	vma_flags_set_mask(&flags, VMA_STACK_FLAGS(mm, current));
 	vma_set_anonymous(vma);
 
 	/*

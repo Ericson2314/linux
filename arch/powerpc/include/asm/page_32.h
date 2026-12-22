@@ -10,7 +10,7 @@
 #endif
 #endif
 
-#define VMA_DATA_DEFAULT_FLAGS	VMA_DATA_DEFAULT_FLAGS32
+#define VMA_DATA_DEFAULT_FLAGS(mm, tsk)	VMA_DATA_DEFAULT_FLAGS32(mm, tsk)
 
 #if defined(CONFIG_PPC_256K_PAGES) || \
     (defined(CONFIG_PPC_8xx) && defined(CONFIG_PPC_16K_PAGES))

@@ -540,12 +540,16 @@ enum {
 #define VMA_STACK_INCOMPLETE_SETUP append_vma_flags(		\
 	VMA_STACK_EARLY, VMA_RAND_READ_BIT, VMA_SEQ_READ_BIT)
 
-#define TASK_EXEC_BIT ((current->personality & READ_IMPLIES_EXEC) ? \
+#define TASK_EXEC_BIT(mm, tsk)						\
+		       ((mm_personality(mm, tsk) & READ_IMPLIES_EXEC) ? \
 		       VMA_EXEC_BIT : VMA_READ_BIT)
 
-/* Common data flag combinations */
-#define VMA_DATA_FLAGS_TSK_EXEC	mk_vma_flags(VMA_READ_BIT, VMA_WRITE_BIT, \
-		TASK_EXEC_BIT, VMA_MAYREAD_BIT, VMA_MAYWRITE_BIT,	  \
+/*
+ * Common data flag combinations. Those that depend on the program are for the
+ * one that mm, the address space of tsk, is for: see mm_personality().
+ */
+#define VMA_DATA_FLAGS_TSK_EXEC(mm, tsk)	mk_vma_flags(VMA_READ_BIT, VMA_WRITE_BIT, \
+		TASK_EXEC_BIT(mm, tsk), VMA_MAYREAD_BIT, VMA_MAYWRITE_BIT,	  \
 		VMA_MAYEXEC_BIT)
 #define VMA_DATA_FLAGS_NON_EXEC	mk_vma_flags(VMA_READ_BIT, VMA_WRITE_BIT, \
 		VMA_MAYREAD_BIT, VMA_MAYWRITE_BIT, VMA_MAYEXEC_BIT)
@@ -554,18 +558,20 @@ enum {
 		VMA_MAYEXEC_BIT)
 
 #ifndef VMA_DATA_DEFAULT_FLAGS		/* arch can override this */
-#define VMA_DATA_DEFAULT_FLAGS  VMA_DATA_FLAGS_EXEC
+#define VMA_DATA_DEFAULT_FLAGS(mm, tsk)  VMA_DATA_FLAGS_EXEC
 #endif
 
 #ifndef VMA_STACK_DEFAULT_FLAGS		/* arch can override this */
-#define VMA_STACK_DEFAULT_FLAGS VMA_DATA_DEFAULT_FLAGS
+#define VMA_STACK_DEFAULT_FLAGS(mm, tsk) VMA_DATA_DEFAULT_FLAGS(mm, tsk)
 #endif
 
-#define VMA_STACK_FLAGS	append_vma_flags(VMA_STACK_DEFAULT_FLAGS,	\
+#define VMA_STACK_FLAGS(mm, tsk)					\
+	append_vma_flags(VMA_STACK_DEFAULT_FLAGS(mm, tsk),		\
 		VMA_STACK_BIT, VMA_ACCOUNT_BIT)
 
 /* Temporary until VMA flags conversion complete. */
-#define VM_STACK_FLAGS vma_flags_to_legacy(VMA_STACK_FLAGS)
+#define VM_STACK_FLAGS(mm, tsk) \
+	vma_flags_to_legacy(VMA_STACK_FLAGS(mm, tsk))
 
 #ifdef CONFIG_MSEAL_SYSTEM_MAPPINGS
 #define VM_SEALED_SYSMAP	VM_SEALED
@@ -1088,7 +1094,7 @@ static __always_inline vma_flags_t __mk_vma_flags(vma_flags_t flags,
  * Helper macro which acts like mk_vma_flags, only appending to a copy of the
  * specified flags rather than establishing new flags. E.g.:
  *
- * vma_flags_t flags = append_vma_flags(VMA_STACK_DEFAULT_FLAGS, VMA_STACK_BIT,
+ * vma_flags_t flags = append_vma_flags(VMA_STACK_DEFAULT_FLAGS(mm, tsk), VMA_STACK_BIT,
  *              VMA_ACCOUNT_BIT);
  */
 #define append_vma_flags(flags, ...) __mk_vma_flags(flags,			\

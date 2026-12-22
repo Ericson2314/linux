@@ -8032,7 +8032,8 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
 
 static __init int selinux_init(void)
 {
-	vma_flags_t data_default_flags = VMA_DATA_DEFAULT_FLAGS;
+	vma_flags_t data_default_flags =
+		VMA_DATA_DEFAULT_FLAGS(current->mm, current);
 
 	pr_info("SELinux:  Initializing.\n");
 

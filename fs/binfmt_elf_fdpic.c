@@ -422,7 +422,7 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 
 	stack_prot = PROT_READ | PROT_WRITE;
 	if (executable_stack == EXSTACK_ENABLE_X ||
-	    (executable_stack == EXSTACK_DEFAULT && VM_STACK_FLAGS & VM_EXEC))
+	    (executable_stack == EXSTACK_DEFAULT && VM_STACK_FLAGS(current->mm, current) & VM_EXEC))
 		stack_prot |= PROT_EXEC;
 
 	current->mm->start_brk = vm_mmap(NULL, 0, stack_size, stack_prot,

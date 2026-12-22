@@ -655,7 +655,7 @@ int setup_arg_pages(struct linux_binprm *bprm,
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;
 
-	vm_flags = VM_STACK_FLAGS;
+	vm_flags = VM_STACK_FLAGS(mm, current);
 
 	/*
 	 * Adjust stack execute permissions; explicitly enable for
