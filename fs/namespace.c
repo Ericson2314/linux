@@ -4930,12 +4930,6 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	if (!current->nsproxy->mnt_ns)
 		return -EPERM;
 
-	/* Who will own the new mount tree. */
-	user_ns = (flags & FSMOUNT_NAMESPACE) ? current_user_ns() :
-						current->nsproxy->mnt_ns->user_ns;
-	if (!ns_capable(user_ns, CAP_SYS_ADMIN))
-		return -EPERM;
-
 	if (attr_flags & ~FSMOUNT_VALID_FLAGS)
 		return -EINVAL;
 
@@ -4968,6 +4962,16 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	if (ret)
 		return ret;
 
+	/* Who will own the new mount tree. */
+	if (fc->for_userns)
+		user_ns = fc->user_ns;
+	else if (flags & FSMOUNT_NAMESPACE)
+		user_ns = current_user_ns();
+	else
+		user_ns = current->nsproxy->mnt_ns->user_ns;
+	if (!ns_capable(user_ns, CAP_SYS_ADMIN))
+		return -EPERM;
+
 	/* There must be a valid superblock or we can't mount it */
 	ret = -EINVAL;
 	if (!fc->root)
@@ -4975,6 +4979,7 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 
 	ret = -EPERM;
 	if (mount_too_revealing(fc->root->d_sb,
+				fc->for_userns ? user_ns :
 				current->nsproxy->mnt_ns->user_ns, &mnt_flags)) {
 		errorfcp(fc, "VFS", "Mount too revealing");
 		return ret;
@@ -6926,8 +6931,15 @@ bool current_chrooted(void)
 
 static bool mnt_already_visible(struct mnt_namespace *ns,
 				const struct super_block *sb,
+				struct user_namespace *user_ns,
 				int *new_mnt_flags)
 {
+	/*
+	 * What is mounted in @ns is only locked for user namespaces that
+	 * don't own it. If the new mount is for one of these judge everything
+	 * by what lock_mnt_tree() would do.
+	 */
+	bool foreign = ns->user_ns != user_ns;
 	int new_flags = *new_mnt_flags;
 	struct mount *mnt;
 
@@ -6953,6 +6965,11 @@ static bool mnt_already_visible(struct mnt_namespace *ns,
 
 		/* A local view of the mount flags */
 		mnt_flags = mnt->mnt.mnt_flags;
+		if (foreign) {
+			mnt_flags |= MNT_LOCK_ATIME;
+			if (mnt_flags & MNT_READONLY)
+				mnt_flags |= MNT_LOCK_READONLY;
+		}
 
 		/* Don't miss readonly hidden in the superblock flags */
 		if (sb_rdonly(mnt->mnt.mnt_sb))
@@ -6975,7 +6992,8 @@ static bool mnt_already_visible(struct mnt_namespace *ns,
 		list_for_each_entry(child, &mnt->mnt_mounts, mnt_child) {
 			struct inode *inode = child->mnt_mountpoint->d_inode;
 			/* Only worry about locked mounts */
-			if (!(child->mnt.mnt_flags & MNT_LOCKED))
+			if (!(child->mnt.mnt_flags & MNT_LOCKED) &&
+			    !(foreign && list_empty(&child->mnt_expire)))
 				continue;
 			/* Is the directory permanently empty? */
 			if (!is_empty_dir_inode(inode))
@@ -7023,7 +7041,7 @@ static bool mount_too_revealing(const struct super_block *sb,
 	if (s_iflags & SB_I_RESTRICTED_VARIANT)
 		return false;
 
-	return !mnt_already_visible(ns, sb, new_mnt_flags);
+	return !mnt_already_visible(ns, sb, user_ns, new_mnt_flags);
 }
 
 bool mnt_may_suid(struct vfsmount *mnt)

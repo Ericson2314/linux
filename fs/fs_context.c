@@ -304,6 +304,25 @@ struct fs_context *fs_context_for_mount(struct file_system_type *fs_type,
 }
 EXPORT_SYMBOL(fs_context_for_mount);
 
+/**
+ * fs_context_for_userns: allocate an fs_context to mount for a user namespace
+ * @fs_type: file_system_type of the new context
+ * @user_ns: who will own the superblock and the mount
+ *
+ * The caller checks that current has privileges over @user_ns.
+ */
+struct fs_context *fs_context_for_userns(struct file_system_type *fs_type,
+					 struct user_namespace *user_ns)
+{
+	struct fs_context *fc;
+
+	fc = alloc_fs_context(fs_type, NULL, 0, 0, user_ns,
+			      FS_CONTEXT_FOR_MOUNT);
+	if (!IS_ERR(fc))
+		fc->for_userns = true;
+	return fc;
+}
+
 struct fs_context *fs_context_for_reconfigure(struct dentry *dentry,
 					unsigned int sb_flags,
 					unsigned int sb_flags_mask)

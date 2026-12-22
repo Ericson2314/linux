@@ -109,6 +109,7 @@ struct fs_context {
 	bool			need_free:1;	/* Need to call ops->free() */
 	bool			global:1;	/* Goes into &init_user_ns */
 	bool			oldapi:1;	/* Coming from mount(2) */
+	bool			for_userns:1;	/* @user_ns was chosen with FSOPEN_USERNS */
 	bool			exclusive:1;    /* create new superblock, reject existing one */
 };
 
@@ -126,6 +127,8 @@ struct fs_context_operations {
  */
 extern struct fs_context *fs_context_for_mount(struct file_system_type *fs_type,
 						unsigned int sb_flags);
+extern struct fs_context *fs_context_for_userns(struct file_system_type *fs_type,
+						struct user_namespace *user_ns);
 extern struct fs_context *fs_context_for_reconfigure(struct dentry *dentry,
 						unsigned int sb_flags,
 						unsigned int sb_flags_mask);

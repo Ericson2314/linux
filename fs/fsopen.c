@@ -118,18 +118,29 @@ static int fscontext_alloc_log(struct fs_context *fc)
  * opened, thereby indicating which namespaces will be used (notably, which
  * network namespace will be used for network filesystems).
  */
-SYSCALL_DEFINE2(fsopen, const char __user *, _fs_name, unsigned int, flags)
+SYSCALL_DEFINE3(fsopen, const char __user *, _fs_name, unsigned int, flags,
+		int, userns_fd)
 {
+	struct user_namespace *user_ns __free(put_user_ns) = NULL;
 	struct file_system_type *fs_type;
 	struct fs_context *fc;
 	const char *fs_name;
 	int ret;
 
-	if (!may_mount())
-		return -EPERM;
-
-	if (flags & ~FSOPEN_CLOEXEC)
+	if (flags & ~(FSOPEN_CLOEXEC | FSOPEN_USERNS))
 		return -EINVAL;
+
+	if (flags & FSOPEN_USERNS) {
+		if (!current->nsproxy->mnt_ns)
+			return -EPERM;
+		user_ns = get_user_ns_by_fd(userns_fd);
+		if (IS_ERR(user_ns))
+			return PTR_ERR(user_ns);
+		if (!ns_capable(user_ns, CAP_SYS_ADMIN))
+			return -EPERM;
+	} else if (!may_mount()) {
+		return -EPERM;
+	}
 
 	fs_name = strndup_user(_fs_name, PAGE_SIZE);
 	if (IS_ERR(fs_name))
@@ -142,7 +153,8 @@ SYSCALL_DEFINE2(fsopen, const char __user *, _fs_name, unsigned int, flags)
 	if (!fs_type)
 		return -ENODEV;
 
-	fc = fs_context_for_mount(fs_type, 0);
+	fc = user_ns ? fs_context_for_userns(fs_type, user_ns) :
+		       fs_context_for_mount(fs_type, 0);
 	put_filesystem(fs_type);
 	if (IS_ERR(fc))
 		return PTR_ERR(fc);

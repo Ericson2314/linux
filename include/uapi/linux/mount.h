@@ -84,6 +84,7 @@
  * fsopen() flags.
  */
 #define FSOPEN_CLOEXEC		0x00000001
+#define FSOPEN_USERNS		0x00000002	/* Mount for the user namespace that the next argument refers to */
 
 /*
  * fspick() flags.
