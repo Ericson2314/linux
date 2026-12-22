@@ -409,7 +409,7 @@ out:
 	return -ENOMEM;
 }
 
-static inline int validate_ns(struct nsset *nsset, struct ns_common *ns)
+int nsset_install(struct nsset *nsset, struct ns_common *ns)
 {
 	int ret;
 
@@ -420,7 +420,7 @@ static inline int validate_ns(struct nsset *nsset, struct ns_common *ns)
 	return ns->ops->install(nsset, ns);
 }
 
-/* The validate_ns() of leaving the mount namespace without joining another. */
+/* The nsset_install() of leaving the mount namespace without joining another. */
 static int validate_null_mnt_ns(struct nsset *nsset)
 {
 	int ret;
@@ -497,7 +497,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 	 */
 #ifdef CONFIG_USER_NS
 	if (flags & CLONE_NEWUSER) {
-		ret = validate_ns(nsset, &user_ns->ns);
+		ret = nsset_install(nsset, &user_ns->ns);
 		if (ret)
 			goto out;
 	}
@@ -509,7 +509,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 		 * means leaving the caller's own, as setns(FD_NULL_NS) does.
 		 */
 		if (nsp->mnt_ns)
-			ret = validate_ns(nsset, from_mnt_ns(nsp->mnt_ns));
+			ret = nsset_install(nsset, from_mnt_ns(nsp->mnt_ns));
 		else
 			ret = validate_null_mnt_ns(nsset);
 		if (ret)
@@ -518,7 +518,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 
 #ifdef CONFIG_UTS_NS
 	if (flags & CLONE_NEWUTS) {
-		ret = validate_ns(nsset, &nsp->uts_ns->ns);
+		ret = nsset_install(nsset, &nsp->uts_ns->ns);
 		if (ret)
 			goto out;
 	}
@@ -526,7 +526,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 
 #ifdef CONFIG_IPC_NS
 	if (flags & CLONE_NEWIPC) {
-		ret = validate_ns(nsset, &nsp->ipc_ns->ns);
+		ret = nsset_install(nsset, &nsp->ipc_ns->ns);
 		if (ret)
 			goto out;
 	}
@@ -534,7 +534,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 
 #ifdef CONFIG_PID_NS
 	if (flags & CLONE_NEWPID) {
-		ret = validate_ns(nsset, &pid_ns->ns);
+		ret = nsset_install(nsset, &pid_ns->ns);
 		if (ret)
 			goto out;
 	}
@@ -542,7 +542,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 
 #ifdef CONFIG_CGROUPS
 	if (flags & CLONE_NEWCGROUP) {
-		ret = validate_ns(nsset, &nsp->cgroup_ns->ns);
+		ret = nsset_install(nsset, &nsp->cgroup_ns->ns);
 		if (ret)
 			goto out;
 	}
@@ -550,7 +550,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 
 #ifdef CONFIG_NET_NS
 	if (flags & CLONE_NEWNET) {
-		ret = validate_ns(nsset, &nsp->net_ns->ns);
+		ret = nsset_install(nsset, &nsp->net_ns->ns);
 		if (ret)
 			goto out;
 	}
@@ -558,7 +558,7 @@ static int validate_nsset(struct nsset *nsset, struct pid *pid)
 
 #ifdef CONFIG_TIME_NS
 	if (flags & CLONE_NEWTIME) {
-		ret = validate_ns(nsset, &nsp->time_ns->ns);
+		ret = nsset_install(nsset, &nsp->time_ns->ns);
 		if (ret)
 			goto out;
 	}
@@ -674,7 +674,7 @@ SYSCALL_DEFINE2(setns, int, fd, int, flags)
 		goto out;
 
 	if (proc_ns_file(fd_file(f)))
-		err = validate_ns(&nsset, ns);
+		err = nsset_install(&nsset, ns);
 	else
 		err = validate_nsset(&nsset, pidfd_pid(fd_file(f)));
 	if (!err) {

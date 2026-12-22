@@ -193,7 +193,7 @@ static int timens_install(struct nsset *nsset, struct ns_common *new)
 	struct nsproxy *nsproxy = nsset->nsproxy;
 	struct time_namespace *ns = to_time_ns(new);
 
-	if (!current_is_single_threaded())
+	if (!nsset->embryo && !current_is_single_threaded())
 		return -EUSERS;
 
 	if (!ns_capable(ns->user_ns, CAP_SYS_ADMIN) ||
