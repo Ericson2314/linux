@@ -121,9 +121,12 @@ extern unsigned long sparc64_va_hole_bottom;
 #define VA_EXCLUDE_START (sparc64_va_hole_bottom - (1UL << 32UL))
 #define VA_EXCLUDE_END   (sparc64_va_hole_top + (1UL << 32UL))
 
-#define TASK_UNMAPPED_BASE	(test_thread_flag(TIF_32BIT) ? \
-				 _AC(0x0000000070000000,UL) : \
-				 VA_EXCLUDE_END)
+#define TASK_UNMAPPED_BASE_ABI(compat) \
+	((compat) ? _AC(0x0000000070000000,UL) : VA_EXCLUDE_END)
+#define TASK_UNMAPPED_BASE	\
+	TASK_UNMAPPED_BASE_ABI(test_thread_flag(TIF_32BIT))
+#define TASK_UNMAPPED_BASE_MM(mm, tsk) \
+	TASK_UNMAPPED_BASE_ABI(mm_is_compat(mm, tsk))
 
 #include <asm-generic/memory_model.h>
 

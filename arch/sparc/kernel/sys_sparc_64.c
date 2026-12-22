@@ -102,7 +102,7 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *t
 		struct file *filp, unsigned long addr, unsigned long len, unsigned long pgoff, unsigned long flags, vm_flags_t vm_flags)
 {
 	struct vm_area_struct * vma;
-	unsigned long task_size = TASK_SIZE;
+	unsigned long task_size = mm_task_size(mm, tsk);
 	int do_color_align;
 	struct vm_unmapped_area_info info = {};
 	bool file_hugepage = false;
@@ -120,7 +120,7 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *t
 		return addr;
 	}
 
-	if (test_thread_flag(TIF_32BIT))
+	if (mm_is_compat(mm, tsk))
 		task_size = STACK_TOP32;
 	if (unlikely(len > task_size || len >= VA_EXCLUDE_START))
 		return -ENOMEM;
@@ -142,7 +142,7 @@ unsigned long arch_get_unmapped_area(struct mm_struct *mm, struct task_struct *t
 	}
 
 	info.length = len;
-	info.low_limit = TASK_UNMAPPED_BASE;
+	info.low_limit = TASK_UNMAPPED_BASE_MM(mm, tsk);
 	info.high_limit = min(task_size, VA_EXCLUDE_START);
 	info.align_mask = get_align_mask(filp, flags);
 	if (!file_hugepage)
@@ -173,7 +173,7 @@ arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 	bool file_hugepage = false;
 
 	/* This should only ever run for 32-bit processes.  */
-	BUG_ON(!test_thread_flag(TIF_32BIT));
+	BUG_ON(!mm_is_compat(mm, tsk));
 
 	if (filp && is_file_hugepages(filp))
 		file_hugepage = true;
@@ -226,7 +226,7 @@ arch_get_unmapped_area_topdown(struct mm_struct *mm, struct task_struct *tsk,
 	if (addr & ~PAGE_MASK) {
 		VM_BUG_ON(addr != -ENOMEM);
 		info.flags = 0;
-		info.low_limit = TASK_UNMAPPED_BASE;
+		info.low_limit = TASK_UNMAPPED_BASE_MM(mm, tsk);
 		info.high_limit = STACK_TOP32;
 		addr = vm_unmapped_area(mm, &info);
 	}
@@ -288,7 +288,7 @@ static unsigned long mmap_rnd(struct mm_struct *mm, struct task_struct *tsk)
 
 	if (mm_randomize(mm, tsk)) {
 		unsigned long val = get_random_long();
-		if (test_tsk_thread_flag(tsk, TIF_32BIT))
+		if (mm_is_compat(mm, tsk))
 			rnd = (val % (1UL << (23UL-PAGE_SHIFT)));
 		else
 			rnd = (val % (1UL << (30UL-PAGE_SHIFT)));
@@ -307,11 +307,11 @@ void arch_pick_mmap_layout(struct mm_struct *mm, struct task_struct *tsk,
 	 * bit is set, or if the expected stack growth is unlimited:
 	 */
 	gap = rlim_stack->rlim_cur;
-	if (!test_tsk_thread_flag(tsk, TIF_32BIT) ||
+	if (!mm_is_compat(mm, tsk) ||
 	    (mm_personality(mm, tsk) & ADDR_COMPAT_LAYOUT) ||
 	    gap == RLIM_INFINITY ||
 	    sysctl_legacy_va_layout) {
-		mm->mmap_base = TASK_UNMAPPED_BASE + random_factor;
+		mm->mmap_base = TASK_UNMAPPED_BASE_MM(mm, tsk) + random_factor;
 		mm_flags_clear(MMF_TOPDOWN, mm);
 	} else {
 		/* We know it's 32-bit */

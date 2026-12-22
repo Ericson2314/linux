@@ -189,7 +189,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm,
 		return 0;
 
 #if defined CONFIG_COMPAT
-	if (!(is_32bit_task()))
+	if (!mm_is_compat(mm, bprm->task))
 		return map_vdso(mm, bprm->task, &vdso_image_64_builtin, &vdso_mapping64);
 	else
 		return map_vdso(mm, bprm->task, &vdso_image_32_builtin, &vdso_mapping32);
