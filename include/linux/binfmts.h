@@ -83,7 +83,7 @@ struct linux_binprm {
 	const char *interp;	/* Name of the binary really executed. Most
 				   of the time same as filename, but could be
 				   different for binfmt_{misc,script} */
-	const char *fdpath;	/* generated filename for execveat */
+	const char *fdpath;	/* filename, if it is ours to free */
 	struct binfmt_misc_bpf;	/* bpf handler interpreter selection */
 	unsigned interp_flags;
 	int execfd;		/* File descriptor of the executable */
@@ -178,6 +178,13 @@ extern void unregister_binfmt(struct linux_binfmt *);
 
 extern int __must_check remove_arg_zero(struct linux_binprm *);
 extern int begin_new_exec(struct linux_binprm * bprm);
+struct filename;
+struct linux_binprm *exec_load(struct task_struct *task, int fd,
+			       struct filename *filename,
+			       void __user *argv, void __user *envp, int flags);
+void exec_hand_over(struct linux_binprm *bprm);
+int exec_commit(struct linux_binprm *bprm);
+void exec_discard(struct linux_binprm *bprm);
 extern int exec_prepare_creds(struct linux_binprm *bprm);
 extern void exec_stage_layout(struct linux_binprm *bprm, struct task_struct *tsk);
 extern void setup_new_exec(struct linux_binprm * bprm);

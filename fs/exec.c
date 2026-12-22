@@ -1261,6 +1261,10 @@ int begin_new_exec(struct linux_binprm * bprm)
 	if (bprm->loader)
 		return -ENOEXEC;
 
+	/* A format that cannot load a program for another task. */
+	if (bprm->task != current)
+		return -ENOEXEC;
+
 	/* Once we are committed compute the creds */
 	retval = exec_prepare_creds(bprm);
 	if (retval)
@@ -1696,9 +1700,10 @@ static struct linux_binprm *alloc_bprm(struct task_struct *task, int fd,
 		 * interpreter and an open file descriptor is not passed to
 		 * the interpreter.  This makes for a better user experience
 		 * than having the interpreter start and then immediately fail
-		 * when it finds the executable is inaccessible.
+		 * when it finds the executable is inaccessible.  Another task
+		 * does not have the fd at all.
 		 */
-		if (get_close_on_exec(fd))
+		if (task != current || get_close_on_exec(fd))
 			bprm->interp_flags |= BINPRM_FLAGS_PATH_INACCESSIBLE;
 
 		bprm->filename = bprm->fdpath;
@@ -1993,7 +1998,8 @@ static int exec_binprm(struct linux_binprm *bprm)
 	old_vpid = task_pid_nr_ns(current, task_active_pid_ns(current->parent));
 	rcu_read_unlock();
 
-	ret = load_binprm(bprm);
+	/* exec_load() has loaded it already if there is something to commit. */
+	ret = bprm->commit ? 0 : load_binprm(bprm);
 	if (!ret && bprm->commit)
 		ret = bprm->commit(bprm);
 	if (ret < 0)
@@ -2006,29 +2012,22 @@ static int exec_binprm(struct linux_binprm *bprm)
 	return 0;
 }
 
-static int bprm_execve(struct linux_binprm *bprm)
+/* Have current execute the program, once bprm->cred is prepared. */
+static int __bprm_execve(struct linux_binprm *bprm)
 {
 	int retval;
 
-	retval = prepare_bprm_creds(bprm);
-	if (retval)
-		return retval;
-
-	/*
-	 * Check for unsafe execution states before exec_binprm(), which
-	 * will call back into begin_new_exec(), into bprm_creds_from_file(),
-	 * where setuid-ness is evaluated.
-	 */
-	check_unsafe_exec(bprm);
 	current->in_execve = 1;
 	sched_mm_cid_before_execve(current);
 
 	sched_exec();
 
-	/* Set the unchanging part of bprm->cred */
-	retval = security_bprm_creds_for_exec(bprm);
-	if (retval || bprm->is_check)
-		goto out;
+	if (!bprm->commit) {
+		/* Set the unchanging part of bprm->cred */
+		retval = security_bprm_creds_for_exec(bprm);
+		if (retval || bprm->is_check)
+			goto out;
+	}
 
 	retval = exec_binprm(bprm);
 	if (retval < 0)
@@ -2058,6 +2057,23 @@ out:
 	current->in_execve = 0;
 
 	return retval;
+}
+
+static int bprm_execve(struct linux_binprm *bprm)
+{
+	int retval;
+
+	retval = prepare_bprm_creds(bprm);
+	if (retval)
+		return retval;
+
+	/*
+	 * Check for unsafe execution states before exec_binprm(), which
+	 * will call back into begin_new_exec(), into bprm_creds_from_file(),
+	 * where setuid-ness is evaluated.
+	 */
+	check_unsafe_exec(bprm);
+	return __bprm_execve(bprm);
 }
 
 /* Copy the filename, @envp and @argv onto the new stack. */
@@ -2190,6 +2206,160 @@ int kernel_execve(const char *kernel_filename,
 	return bprm_execve(bprm);
 }
 
+static inline struct user_arg_ptr native_arg(const char __user *const __user *p)
+{
+	return (struct user_arg_ptr){.ptr.native = p};
+}
+
+#ifdef CONFIG_COMPAT
+static inline struct user_arg_ptr compat_arg(const compat_uptr_t __user *p)
+{
+	return (struct user_arg_ptr){.is_compat = true, .ptr.compat = p};
+}
+#endif
+
+#ifdef CONFIG_ARCH_HAS_STAGED_EXEC
+/* exec_load() with the root, working directory and credentials of @task. */
+static struct linux_binprm *__exec_load(struct task_struct *task, int fd,
+					struct filename *filename,
+					struct user_arg_ptr argv,
+					struct user_arg_ptr envp, int flags)
+{
+	struct linux_binprm *bprm;
+	int retval;
+
+	bprm = alloc_bprm(task, fd, filename, flags);
+	if (IS_ERR(bprm))
+		return bprm;
+
+	/* The name has to last until exec_commit(), when @filename is gone. */
+	retval = -ENOMEM;
+	if (!bprm->fdpath) {
+		bprm->fdpath = kstrdup(bprm->filename, GFP_KERNEL);
+		if (!bprm->fdpath)
+			goto err;
+		bprm->filename = bprm->fdpath;
+		bprm->interp = bprm->fdpath;
+	}
+
+	retval = bprm_copy_args(bprm, argv, envp);
+	if (retval)
+		goto err;
+
+	retval = -ENOMEM;
+	bprm->cred = prepare_exec_creds();
+	if (!bprm->cred)
+		goto err;
+	check_unsafe_exec(bprm);
+
+	retval = security_bprm_creds_for_exec(bprm);
+	if (!retval)
+		retval = load_binprm(bprm);
+	if (retval)
+		goto err;
+
+	/* The arguments were accounted to us while we copied them. */
+	acct_arg_size(bprm, 0);
+#ifdef CONFIG_MEMCG
+	/* We paid for loading it, but may exit before its task runs. */
+	WRITE_ONCE(bprm->mm->owner, NULL);
+#endif
+	return bprm;
+err:
+	free_bprm(bprm);
+	return ERR_PTR(retval);
+}
+
+/**
+ * exec_load - load a program for an embryonic process
+ * @task: the process, from fork_alloc_embryo()
+ * @fd: of current, as for execveat()
+ * @filename: the program, as @task would find it
+ * @argv: user array of arguments; must not be empty
+ * @envp: user array of environment strings
+ * @flags: as for execveat()
+ *
+ * Does everything of an exec that can fail because of the program. @task has
+ * to call exec_commit() then to run it, or the caller exec_discard().
+ *
+ * Return: the loaded program, or an ERR_PTR()
+ */
+struct linux_binprm *exec_load(struct task_struct *task, int fd,
+			       struct filename *filename,
+			       void __user *argv, void __user *envp, int flags)
+{
+	struct user_arg_ptr uargv, uenvp;
+	const struct cred *old_cred;
+	struct linux_binprm *bprm;
+	struct fs_struct *old_fs;
+	int argc;
+
+#ifdef CONFIG_COMPAT
+	if (in_compat_syscall()) {
+		uargv = compat_arg((const compat_uptr_t __user *)argv);
+		uenvp = compat_arg((const compat_uptr_t __user *)envp);
+	} else
+#endif
+	{
+		uargv = native_arg(argv);
+		uenvp = native_arg(envp);
+	}
+
+	/* Programs may assume argv[0] exists. */
+	argc = count(uargv, 1);
+	if (argc == 0)
+		return ERR_PTR(-EINVAL);
+	if (argc < 0 && argc != -E2BIG)
+		return ERR_PTR(argc);
+
+	old_cred = override_creds(task->real_cred);
+	old_fs = current->fs;
+	WRITE_ONCE(current->fs, task->fs);
+
+	bprm = __exec_load(task, fd, filename, uargv, uenvp, flags);
+
+	WRITE_ONCE(current->fs, old_fs);
+	revert_creds(old_cred);
+	return bprm;
+}
+
+/* Hand a loaded program to its task, which has just become a process. */
+void exec_hand_over(struct linux_binprm *bprm)
+{
+#ifdef CONFIG_MEMCG
+	WRITE_ONCE(bprm->mm->owner, bprm->task);
+#endif
+}
+
+/**
+ * exec_commit - run a program loaded with exec_load()
+ * @bprm: the program, which is freed; it was loaded for current
+ *
+ * Return: 0, and current returns to userspace in it, or an error
+ */
+int exec_commit(struct linux_binprm *bprm)
+{
+	int retval;
+
+	mutex_lock(&current->signal->cred_guard_mutex);
+	bprm->cred_guarded = 1;
+
+	/*
+	 * The credentials were computed for a process nobody could trace. A
+	 * tracer that got here first must not get hold of a setuid program.
+	 */
+	retval = current->ptrace ? -EPERM : __bprm_execve(bprm);
+	free_bprm(bprm);
+	return retval;
+}
+
+/* Free a program that will not be run. */
+void exec_discard(struct linux_binprm *bprm)
+{
+	free_bprm(bprm);
+}
+#endif /* CONFIG_ARCH_HAS_STAGED_EXEC */
+
 /* Record that @mm runs a program of the format @new. */
 void set_binfmt_mm(struct mm_struct *mm, struct linux_binfmt *new)
 {
@@ -2207,11 +2377,6 @@ void set_binfmt(struct linux_binfmt *new)
 	set_binfmt_mm(current->mm, new);
 }
 EXPORT_SYMBOL(set_binfmt);
-
-static inline struct user_arg_ptr native_arg(const char __user *const __user *p)
-{
-	return (struct user_arg_ptr){.ptr.native = p};
-}
 
 SYSCALL_DEFINE3(execve,
 		const char __user *, filename,
@@ -2235,11 +2400,6 @@ SYSCALL_DEFINE5(execveat,
 }
 
 #ifdef CONFIG_COMPAT
-
-static inline struct user_arg_ptr compat_arg(const compat_uptr_t __user *p)
-{
-	return (struct user_arg_ptr){.is_compat = true, .ptr.compat = p};
-}
 
 COMPAT_SYSCALL_DEFINE3(execve, const char __user *, filename,
 	const compat_uptr_t __user *, argv,
