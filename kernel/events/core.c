@@ -10211,6 +10211,13 @@ void perf_event_mmap(struct vm_area_struct *vma)
 	if (!atomic_read(&nr_mmap_events))
 		return;
 
+	/*
+	 * A program being loaded for exec: perf_event_mmap_exec() reports it
+	 * once it is current's.
+	 */
+	if (vma->vm_mm != current->mm)
+		return;
+
 	mmap_event = (struct perf_mmap_event){
 		.vma	= vma,
 		/* .file_name */
@@ -10233,6 +10240,26 @@ void perf_event_mmap(struct vm_area_struct *vma)
 
 	perf_addr_filters_adjust(vma);
 	perf_event_mmap_event(&mmap_event);
+}
+
+/*
+ * Report the mappings of the program current has just become, if it was loaded
+ * before. Users forget a task's mappings when it execs, so this has to follow
+ * perf_event_exec() and the new comm.
+ */
+void perf_event_mmap_exec(void)
+{
+	struct mm_struct *mm = current->mm;
+	struct vm_area_struct *vma;
+	VMA_ITERATOR(vmi, mm, 0);
+
+	if (!atomic_read(&nr_mmap_events))
+		return;
+
+	mmap_read_lock(mm);
+	for_each_vma(vmi, vma)
+		perf_event_mmap(vma);
+	mmap_read_unlock(mm);
 }
 
 void perf_event_aux_event(struct perf_event *event, unsigned long head,
