@@ -97,6 +97,7 @@
 
 #ifdef	COMPAT_ELF_ET_DYN_BASE
 #undef	ELF_ET_DYN_BASE
+#undef	ELF_ET_DYN_BASE_MM
 #define	ELF_ET_DYN_BASE		COMPAT_ELF_ET_DYN_BASE
 #endif
 

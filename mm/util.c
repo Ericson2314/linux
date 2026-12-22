@@ -338,13 +338,19 @@ EXPORT_SYMBOL(vma_set_file);
 #define STACK_RND_MASK (0x7ff >> (PAGE_SHIFT - 12))     /* 8MB of VA */
 #endif
 
-unsigned long randomize_stack_top(unsigned long stack_top)
+/* The stack randomization of the program being loaded into an mm. */
+#ifndef STACK_RND_MASK_MM
+#define STACK_RND_MASK_MM(mm, tsk) STACK_RND_MASK
+#endif
+
+unsigned long randomize_stack_top_mm(struct mm_struct *mm, struct task_struct *tsk,
+				     unsigned long stack_top)
 {
 	unsigned long random_variable = 0;
 
-	if (current->flags & PF_RANDOMIZE) {
+	if (mm_randomize(mm, tsk)) {
 		random_variable = get_random_long();
-		random_variable &= STACK_RND_MASK;
+		random_variable &= STACK_RND_MASK_MM(mm, tsk);
 		random_variable <<= PAGE_SHIFT;
 	}
 #ifdef CONFIG_STACK_GROWSUP
@@ -352,6 +358,11 @@ unsigned long randomize_stack_top(unsigned long stack_top)
 #else
 	return PAGE_ALIGN(stack_top) - random_variable;
 #endif
+}
+
+unsigned long randomize_stack_top(unsigned long stack_top)
+{
+	return randomize_stack_top_mm(current->mm, current, stack_top);
 }
 
 /**
@@ -450,7 +461,7 @@ static unsigned long mmap_base(struct mm_struct *mm, struct task_struct *tsk,
 
 	/* Account for stack randomization if necessary */
 	if (mm_randomize(mm, tsk))
-		pad += (STACK_RND_MASK << PAGE_SHIFT);
+		pad += (STACK_RND_MASK_MM(mm, tsk) << PAGE_SHIFT);
 
 	/* Values close to RLIM_INFINITY can overflow. */
 	if (gap + pad > gap)

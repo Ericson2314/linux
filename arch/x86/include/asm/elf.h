@@ -354,6 +354,15 @@ extern unsigned long get_sigframe_size(void);
 /* 16GB for 64bit, 8MB for 32bit */
 #define __STACK_RND_MASK(is32bit) ((is32bit) ? 0x7ff : 0x3fffff)
 #define STACK_RND_MASK __STACK_RND_MASK(mmap_is_ia32())
+#define STACK_RND_MASK_MM(mm, tsk) __STACK_RND_MASK(mm_mmap_is_ia32(mm, tsk))
+
+/* STACK_TOP and ELF_ET_DYN_BASE for the program being loaded into mm. */
+#define STACK_TOP_MM(mm, tsk)						\
+	(mm_mmap_is_ia32(mm, tsk) ?					\
+	 __task_size_32bit(mm_personality(mm, tsk)) : DEFAULT_MAP_WINDOW)
+#define ELF_ET_DYN_BASE_MM(mm, tsk)					\
+	(mm_mmap_is_ia32(mm, tsk) ? 0x000400000UL :			\
+				    (DEFAULT_MAP_WINDOW / 3 * 2))
 
 #define ARCH_DLINFO							\
 do {									\

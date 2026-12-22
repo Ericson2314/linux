@@ -69,6 +69,14 @@
 
 static int load_elf_binary(struct linux_binprm *bprm);
 
+/* For architectures whose STACK_TOP and ELF_ET_DYN_BASE only follow current. */
+#ifndef STACK_TOP_MM
+#define STACK_TOP_MM(mm, tsk) STACK_TOP
+#endif
+#ifndef ELF_ET_DYN_BASE_MM
+#define ELF_ET_DYN_BASE_MM(mm, tsk) ELF_ET_DYN_BASE
+#endif
+
 /* Architectures that cannot set up another task's ABI do it for current. */
 #ifndef TASK_SET_PERSONALITY2
 #define TASK_SET_PERSONALITY2(tsk, ex, state)		\
@@ -1061,7 +1069,8 @@ out_free_interp:
 
 	/* Do this so that we can load the interpreter, if need be.  We will
 	   change some of these later */
-	retval = setup_arg_pages(bprm, randomize_stack_top(STACK_TOP),
+	retval = setup_arg_pages(bprm,
+			randomize_stack_top_mm(mm, tsk, STACK_TOP_MM(mm, tsk)),
 				 executable_stack);
 	if (retval < 0)
 		goto out_free_dentry;
@@ -1173,7 +1182,7 @@ out_free_interp:
 			 */
 			if (interpreter) {
 				/* On ET_DYN with PT_INTERP, we do the ASLR. */
-				load_bias = ELF_ET_DYN_BASE;
+				load_bias = ELF_ET_DYN_BASE_MM(mm, tsk);
 				if (tsk->flags & PF_RANDOMIZE)
 					load_bias += arch_mmap_rnd();
 				/* Adjust alignment as requested. */
@@ -1358,7 +1367,7 @@ out_free_interp:
 	if (!IS_ENABLED(CONFIG_COMPAT_BRK) &&
 	    IS_ENABLED(CONFIG_ARCH_HAS_ELF_RANDOMIZE) &&
 	    elf_ex->e_type == ET_DYN && !interpreter) {
-		elf_brk = ELF_ET_DYN_BASE;
+		elf_brk = ELF_ET_DYN_BASE_MM(mm, tsk);
 		/* This counts as moving the brk, so let brk(2) know. */
 		brk_moved = true;
 	}
