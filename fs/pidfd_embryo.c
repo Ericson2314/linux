@@ -41,6 +41,8 @@
 #include <linux/pid.h>
 #include <linux/pid_namespace.h>
 #include <linux/pidfs.h>
+#include <linux/proc_fs.h>
+#include <linux/proc_ns.h>
 #include <linux/resource.h>
 #include <linux/sched/signal.h>
 #include <linux/sched/task.h>
@@ -430,6 +432,54 @@ static int embryo_new_user_ns(struct pidfd_embryo *e)
 	return 0;
 }
 
+/* As setns() by the caller, but for the process. */
+static int embryo_join_ns(struct pidfd_embryo *e,
+			  const struct pidfd_config_ns *arg)
+{
+	struct task_struct *task = e->task;
+	struct nsproxy old = *task->nsproxy;
+	struct nsset nsset = {
+		.flags		= arg->type,
+		.nsproxy	= task->nsproxy,
+		.fs		= task->fs,
+		.cred		= task->real_cred,
+		.embryo		= true,
+	};
+	struct ns_common *ns;
+	int err;
+
+	/* It could not be told what its capabilities are over. */
+	if (arg->type == CLONE_NEWUSER)
+		return -EINVAL;
+	/* This changes its root. */
+	if (arg->type == CLONE_NEWNS) {
+		err = embryo_check_not_loaded(e);
+		if (err)
+			return err;
+	}
+
+	CLASS(fd, f)(arg->fd);
+	if (fd_empty(f))
+		return -EBADF;
+	if (!proc_ns_file(fd_file(f)))
+		return -EINVAL;
+	ns = get_proc_ns(file_inode(fd_file(f)));
+	if (ns->ns_type != arg->type)
+		return -EINVAL;
+
+	err = nsset_install(&nsset, ns);
+	if (err)
+		return err;
+	if (arg->type == CLONE_NEWNS) {
+		e->root_chosen = true;
+		e->root_needs_nnp = false;
+	}
+	nsproxy_ns_active_get(task->nsproxy);
+	nsproxy_ns_active_put(&old);
+	e->ns_chosen |= arg->type;
+	return 0;
+}
+
 static int embryo_set_ns(struct pidfd_embryo *e,
 			 const struct pidfd_config_ns *arg)
 {
@@ -437,12 +487,15 @@ static int embryo_set_ns(struct pidfd_embryo *e,
 	bool new;
 	int err;
 
-	if (!ns_type_valid(arg->type) || arg->__reserved)
+	if (!ns_type_valid(arg->type))
 		return -EINVAL;
-	if (arg->mode != PIDFD_NS_SHARE && arg->mode != PIDFD_NS_NEW)
+	if (arg->mode != PIDFD_NS_FD &&
+	    (arg->fd || (arg->mode != PIDFD_NS_SHARE && arg->mode != PIDFD_NS_NEW)))
 		return -EINVAL;
 	if (e->ns_chosen & arg->type)
 		return -EBUSY;
+	if (arg->mode == PIDFD_NS_FD)
+		return embryo_join_ns(e, arg);
 	new = arg->mode == PIDFD_NS_NEW;
 
 	/* A copy of the caller's mount tree is not supported yet. */
@@ -574,7 +627,7 @@ static int embryo_get_ns_fd(struct pidfd_embryo *e,
 	struct nsproxy *nsp = e->task->nsproxy;
 	struct ns_common *ns = NULL;
 
-	if (!ns_type_valid(arg->type) || arg->mode || arg->__reserved)
+	if (!ns_type_valid(arg->type) || arg->mode || arg->fd)
 		return -EINVAL;
 
 	switch (arg->type) {

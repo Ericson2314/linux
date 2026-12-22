@@ -184,6 +184,7 @@ struct pidfd_config_dir {
 
 #define PIDFD_NS_SHARE	1	/* The caller's namespace. */
 #define PIDFD_NS_NEW	2	/* A new namespace, as with unshare(). */
+#define PIDFD_NS_FD	3	/* The namespace that @fd refers to. */
 
 /*
  * Choose a namespace, given by its CLONE_NEW* flag. Each must be chosen
@@ -191,11 +192,16 @@ struct pidfd_config_dir {
  * unset unless chosen. The order matters as with unshare(): the process has
  * all capabilities in a new user namespace, which then owns the new namespaces
  * chosen after it.
+ *
+ * PIDFD_NS_FD is for namespaces other than user namespaces. It takes the
+ * privileges of the caller over both that namespace and the user namespace of
+ * the process, as with setns(). With a mount namespace the process also gets
+ * the root of that as its root and working directory.
  */
 struct pidfd_config_ns {
 	__u64 type;
-	__u32 mode;		/* PIDFD_NS_*; ignored for GET_NS_FD */
-	__u32 __reserved;
+	__u32 mode;		/* PIDFD_NS_*; 0 for GET_NS_FD */
+	__s32 fd;		/* for PIDFD_NS_FD, otherwise 0 */
 };
 
 /* setgroups(), setresgid() and setresuid(), all ids alike. */
