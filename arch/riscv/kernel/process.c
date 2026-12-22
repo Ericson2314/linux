@@ -106,9 +106,10 @@ void show_regs(struct pt_regs *regs)
 		dump_backtrace(regs, NULL, KERN_DEFAULT);
 }
 
-unsigned long arch_align_stack(unsigned long sp)
+unsigned long arch_align_stack(struct mm_struct *mm, struct task_struct *tsk,
+			       unsigned long sp)
 {
-	if (!(current->personality & ADDR_NO_RANDOMIZE) && randomize_va_space)
+	if (!(mm_personality(mm, tsk) & ADDR_NO_RANDOMIZE) && randomize_va_space)
 		sp -= get_random_u32_below(PAGE_SIZE);
 	return sp & ~0xf;
 }

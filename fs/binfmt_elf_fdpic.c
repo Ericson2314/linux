@@ -523,7 +523,7 @@ static int create_elf_fdpic_tables(struct linux_binprm *bprm,
 	 * to shuffle the initial stack for them, so we give the architecture
 	 * an opportunity to do so here.
 	 */
-	sp = arch_align_stack(bprm->p);
+	sp = arch_align_stack(mm, bprm->task, bprm->p);
 #else
 	sp = mm->start_stack;
 

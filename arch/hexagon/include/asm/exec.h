@@ -10,6 +10,6 @@
 
 /*  Should probably shoot for an 8-byte aligned stack pointer  */
 #define STACK_MASK (~7)
-#define arch_align_stack(x) (x & STACK_MASK)
+#define arch_align_stack(mm, tsk, x) (x & STACK_MASK)
 
 #endif /* _ASM_EXEC_H */

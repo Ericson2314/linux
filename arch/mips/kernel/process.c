@@ -711,9 +711,10 @@ unsigned long mips_stack_top(struct mm_struct *mm, struct task_struct *tsk)
  * Don't forget that the stack pointer must be aligned on a 8 bytes
  * boundary for 32-bits ABI and 16 bytes for 64-bits ABI.
  */
-unsigned long arch_align_stack(unsigned long sp)
+unsigned long arch_align_stack(struct mm_struct *mm, struct task_struct *tsk,
+			       unsigned long sp)
 {
-	if (!(current->personality & ADDR_NO_RANDOMIZE) && randomize_va_space)
+	if (!(mm_personality(mm, tsk) & ADDR_NO_RANDOMIZE) && randomize_va_space)
 		sp -= get_random_u32_below(PAGE_SIZE);
 
 	return sp & ALMASK;

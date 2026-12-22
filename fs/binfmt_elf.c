@@ -239,7 +239,7 @@ create_elf_tables(struct linux_binprm *bprm, struct mm_struct *mm,
 	 * thing we can do is to shuffle the initial stack for them.
 	 */
 
-	p = arch_align_stack_mm(mm, bprm->task, p);
+	p = arch_align_stack(mm, bprm->task, p);
 
 	/*
 	 * If this architecture has a platform capability string, copy it

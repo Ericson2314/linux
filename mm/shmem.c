@@ -3031,7 +3031,7 @@ unsigned long shmem_get_unmapped_area(struct file *file,
 	unsigned long inflated_offset;
 	unsigned long hpage_size;
 
-	if (len > TASK_SIZE)
+	if (len > mm_task_size(mm, tsk))
 		return -ENOMEM;
 
 	addr = mm_get_unmapped_area(mm, tsk, file, uaddr, len, pgoff, flags);
@@ -3042,7 +3042,7 @@ unsigned long shmem_get_unmapped_area(struct file *file,
 		return addr;
 	if (addr & ~PAGE_MASK)
 		return addr;
-	if (addr > TASK_SIZE - len)
+	if (addr > mm_task_size(mm, tsk) - len)
 		return addr;
 
 	if (shmem_huge == SHMEM_HUGE_DENY)
@@ -3107,7 +3107,7 @@ unsigned long shmem_get_unmapped_area(struct file *file,
 		return addr;
 
 	inflated_len = len + hpage_size - PAGE_SIZE;
-	if (inflated_len > TASK_SIZE)
+	if (inflated_len > mm_task_size(mm, tsk))
 		return addr;
 	if (inflated_len < len)
 		return addr;
@@ -3123,7 +3123,7 @@ unsigned long shmem_get_unmapped_area(struct file *file,
 	if (inflated_offset > offset)
 		inflated_addr += hpage_size;
 
-	if (inflated_addr > TASK_SIZE - len)
+	if (inflated_addr > mm_task_size(mm, tsk) - len)
 		return addr;
 	return inflated_addr;
 }
