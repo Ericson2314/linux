@@ -150,6 +150,8 @@ pub mod uaccess;
 pub mod usb;
 pub mod workqueue;
 pub mod xarray;
+#[cfg(all(CONFIG_ZLIB_DEFLATE = "y", CONFIG_ZLIB_INFLATE = "y"))]
+pub mod zlib;
 
 #[doc(hidden)]
 pub use bindings;
