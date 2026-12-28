@@ -57,7 +57,7 @@ null_mntns, failfs, clone3 and the pidfd suites).
 
 Nix: the Linux embryo work is branch `linux-embryo`
 (<https://github.com/Ericson2314/nix/tree/linux-embryo>, worktree
-`~/src/nix/freebsd`), three commits atop `freebsd-no-fork-explore`
+`~/src/nix/freebsd`), on top of `freebsd-no-fork-explore`
 (<https://github.com/NixOS/nix/tree/freebsd-no-fork-explore>).
 
 - `nix::Embryo` is shared with the FreeBSD version: `linux::Embryo` uses
@@ -383,8 +383,8 @@ namespaces, plus network for sandboxed builds and user when available, and
 then sets each up from inside.
 A FreeBSD counterpart without fork, built on the embryo API, is prototyped on
 Nix branch `freebsd-no-fork-explore`
-(<https://github.com/NixOS/nix/tree/freebsd-no-fork-explore>, worktree
-`~/src/nix/freebsd`, commit "Dream code: FreeBSD process spawning without
+(<https://github.com/NixOS/nix/tree/freebsd-no-fork-explore>,
+commit "Dream code: FreeBSD process spawning without
 fork"); it still forks for
 builtin builders and for bringing up jail networking.
 
