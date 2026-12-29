@@ -74,8 +74,10 @@
 #include <linux/jump_label.h>
 #include <linux/mdio.h>
 #include <linux/mm.h>
+#include <linux/kthread.h>
 #include <linux/miscdevice.h>
 #include <linux/namei.h>
+#include <linux/net.h>
 #include <linux/of_device.h>
 #include <linux/pci.h>
 #include <linux/phy.h>
@@ -93,8 +95,10 @@
 #include <linux/serdev.h>
 #include <linux/slab.h>
 #include <linux/sys_soc.h>
+#include <linux/seq_file.h>
 #include <linux/task_work.h>
 #include <linux/tracepoint.h>
+#include <linux/un.h>
 #include <linux/usb.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
