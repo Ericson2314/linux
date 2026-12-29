@@ -32,7 +32,7 @@ to continue from it:
 3. The builder takes its next build. Everything else happens in the background.
 
 Nothing waits for an upload. S3 can be the store of record, but it is not in the
-way.
+way. As soon as the root hashes make their way to the machine doing the next downstream build, it can begin, and all the IO is lazy.
 
 ## Data moves freely between builders
 
