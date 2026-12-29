@@ -33,6 +33,8 @@ Nothing waits for an upload.
 S3 can be the store of record, but it is not in the way.
 As soon as the root hashes make their way to the machine doing the next downstream build,
 it can begin, and all the IO is lazy.
+(c.f. socket activation,
+where messages can be sent before the server that reads the socket is started.)
 
 ## Data moves freely between builders
 
