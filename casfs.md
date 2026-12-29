@@ -150,6 +150,10 @@ It would be better to only have it in the page cache until the sync,
 as tmpfs does, with swap for when there is not enough memory.
 Then hashing and writing can be one pass over the data.
 
+Hashing only uses one processor, also before the conversion.
+Directories that do not contain each other can be hashed at the same time,
+which should help most at the end of a large build.
+
 ## The kernel, and FUSE later
 
 For now this is a kernel module, and it can use whatever the kernel has.
@@ -205,6 +209,6 @@ and all tests after each step on a normal kernel and on one with KASAN and lockd
 - [x] Git objects
 - [x] The connection to the daemon
 - [x] Files, and the index of directories
-- [ ] Directories and inodes
+- [x] Directories, inodes, and extended attributes
 - [ ] Recording what a build uses ("tap")
 - [ ] Mounting, sysfs, and the module itself
