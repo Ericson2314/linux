@@ -204,6 +204,7 @@ and all tests after each step on a normal kernel and on one with KASAN and lockd
 - [x] The cache: stores and scratch files
 - [x] Git objects
 - [x] The connection to the daemon
-- [ ] Blobs, files, directories, inodes
+- [x] Files, and the index of directories
+- [ ] Directories and inodes
 - [ ] Recording what a build uses ("tap")
 - [ ] Mounting, sysfs, and the module itself
