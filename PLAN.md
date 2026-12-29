@@ -1,7 +1,14 @@
-# Linux plan: embryonic process spawning
+# Plans
 
-> **Disclaimer:** this plan was drafted by an AI assistant (Claude) working with John Ericson, not written by John himself.
-> Treat it as working notes, not as a statement of his views.
+> **Disclaimer:** these plans were drafted by an AI assistant (Claude) working with John Ericson, not written by John himself.
+> Treat them as working notes, not as a statement of his views.
+
+- [Embryonic process spawning](#linux-plan-embryonic-process-spawning): starting processes on Linux without `fork()`
+- [CASFS for a Nix build farm](#casfs-for-a-nix-build-farm): sharing sources and build products by their hashes
+
+They meet in the Nix sandbox, where the parent process builds the mounts of a build before it starts.
+
+## Linux plan: embryonic process spawning
 
 The end goal is a Linux spawn API that plays the role of John's FreeBSD
 embryonic-process work (`~/src/freebsd/src`, branch `better-proc-spawn`,
@@ -23,7 +30,7 @@ credentials and so on.
 None of the pieces is an invariant of the others.
 For example, being in no mount namespace does not imply a failfs root.
 
-## Status (2026-12-21): working prototype
+### Status (2026-12-21): working prototype
 
 A first version of phase 2 and of the Nix consumer works end to end in a
 VM.
@@ -90,7 +97,7 @@ Nix: the Linux embryo work is branch `linux-embryo`
 
 The Nix daemon is root and does not need phase 3. Nix without root does.
 
-## Current work: chopping up exec (`spawn-exec-split`, worktree `4`)
+### Current work: chopping up exec (`spawn-exec-split`, worktree `4`)
 
 `spawn-exec-split` replaces `spawn`: the same series rebased on master
 (2026-12-22), with refactors of fork, exec and mm added before the
@@ -194,7 +201,7 @@ The old branches are deleted: `spawn` (77e51cf76402), `spawn-builder`
 (9265b063a9f5) and `spawn-builder-onefd` (ba35a6ce8e4d, never pushed).
 Worktree `3` is the detached incremental build tree with the VM `.config`.
 
-## Phase 1: no mount namespace (`null-mount-namespace`, worktree `1`)
+### Phase 1: no mount namespace (`null-mount-namespace`, worktree `1`)
 
 Sent as an RFC, v1, on 2026-12-22:
 <https://patch.msgid.link/20261222-null-mount-namespace-v1-0-72d42cfeb1f9@Obsidian.Systems>
@@ -228,7 +235,7 @@ Links:
 - John's 2021 thread with Christian about spawning: <https://lore.kernel.org/all/f8457e20-c3cc-6e56-96a4-3090d7da0cb6@JohnEricson.me/>
 - This plan: <https://github.com/Ericson2314/linux/blob/meta/PLAN.md>
 
-### Before sending
+#### Before sending
 
 - [ ] Reword the kernel side away from "the null mount namespace" toward
       "not in any mount namespace" (commit subjects, messages, comments,
@@ -243,7 +250,7 @@ Links:
       Alejandro Colomar, linked from the cover letter.
 - [ ] Depends on Brauner's failfs / `fchroot` series; say so.
 
-## Phase 2: spawn builder, atop phase 1 and Li Chen's patches
+### Phase 2: spawn builder, atop phase 1 and Li Chen's patches
 
 Not started.
 Build on Li Chen's series rather than from scratch:
@@ -310,7 +317,7 @@ Mapping from FreeBSD, to check against Li Chen's actual API:
 | `pdsetsigmask` etc.        | signal state                                       |
 | `pdexec`                   | exec in the child's own context                    |
 
-## Phase 3: detached mount trees without root
+### Phase 3: detached mount trees without root
 
 Written and tested on x86, in `spawn-exec-split` and Nix's `linux-embryo`.
 Goal: making and changing a mount tree that is attached nowhere should not
@@ -375,7 +382,7 @@ namespace.
 
 General Capsicum-style per-fd rights are parked below.
 
-## Consumer: the Nix sandbox
+### Consumer: the Nix sandbox
 
 The Nix Linux sandbox (`src/libstore/linux/build/linux-derivation-builder.cc`)
 forks a helper that `clone()`s the builder with new PID, mount, IPC and UTS
@@ -416,7 +423,7 @@ Gaps before Nix can spawn builders without fork:
 Items 2 and 3 are the same pattern as phase 3, admin of a namespace by fd,
 for network and UTS.
 
-## Later and parked
+### Later and parked
 
 - General per-fd rights (Capsicum-style), beyond mount namespace admin:
 
@@ -469,3 +476,119 @@ for network and UTS.
 - RFC to fsdevel: a hierarchy-aware rule for rmdir/unlink detaching mounts in
   other namespaces (mounts owned by ancestors give `EBUSY`; others detach).
   The 3.18 lazy-detach behaviour ignores the hierarchy.
+
+## CASFS for a Nix build farm
+
+[CASFS](https://github.com/google/abfs-casfs) is a Linux file system in which
+files and directories are named by their Git hashes. We are converting it to
+Rust, on top of our kernel, to share sources and build products between the
+machines of a build farm.
+
+- Module: branch `rust` of
+  <https://github.com/obsidiansystems/casfs-experiments>. Branch `fixes` there
+  has fixes for the original C, without anything else.
+- Kernel: branch `casfs` of <https://github.com/Ericson2314/linux>, which is
+  `spawn-exec-split` plus the Rust interfaces that the module needs.
+- Nix: branch `merkle-files-with-type`, where the content address of a store
+  object is the type of its root along with its Git hash. That is what it takes
+  to create an object from a hash alone.
+
+### What it is for
+
+**Sources.** A monorepo already has a Git hash for each of its directories.
+Setting a directory to that hash takes no time, whatever its size. What is in it
+is loaded when it is used, and unchanged files are shared between commits.
+Copying trees into the store for each build is slow and wasteful.
+
+**Build products.** A build finishes with just enough content hashing for others
+to continue from it:
+
+1. The build ends, and its output has a tree hash.
+2. The scheduler learns "this derivation has this output, and this machine has
+   it". Builds that need it start, on any machine.
+3. The builder takes its next build. Everything else happens in the background.
+
+Nothing waits for an upload. S3 can be the store of record, but it is not in the
+way.
+
+### Data moves freely between builders
+
+Each builder has a content-addressed store. An object can come from any machine
+that has it, because the hash shows whether it is the right one.
+
+A daemon on each builder answers when CASFS misses something. It looks in the
+local cache, then asks whichever source it expects to be fastest: another
+builder, or S3 if the object is there. If the answer takes long, it asks a
+second source as well, and uses what comes first. A builder that is busy says no
+right away, so that helping others does not slow down its own build.
+
+Durability does not matter much. If a builder is lost before anyone has fetched
+an output, it is built again. The scheduler has to know which outputs exist on
+only one machine, and that machine must not delete them before then.
+
+Only one claim needs a signature: that a derivation has a certain output.
+
+#### Chunks
+
+Machines exchange chunks (content-defined, e.g. FastCDC, with BLAKE3). The local
+cache has whole files.
+
+- A dependency that changed often only changes a store path inside of a file.
+  Sharing whole files does not help then, but sharing chunks does.
+- BLAKE3 can verify part of a file, while a Git hash needs all of it.
+- CASFS opens files of the cache directly, so reading them is as fast as reading
+  any other file. Putting chunks together for each read would lose that. In
+  [cache-shootout](https://github.com/Mic92/cache-shootout), the servers that do
+  this are the slowest, though that may have other reasons.
+
+[Iroh](https://github.com/n0-computer/iroh-blobs) can move the chunks. It names
+data by BLAKE3 hashes, so there has to be a record of which one belongs to a Git
+hash. This does not have to be trusted, since the Git hash is checked at the
+end. By default it uses public servers to find peers, which a farm must not.
+`iroh-blobs` does not call itself ready for production yet, so it should be easy
+to replace.
+
+None of this is the business of the kernel.
+
+### What CASFS needs
+
+- [x] Get missing objects from a daemon. The original does this. It does not
+      connect again on current kernels, where kernel threads start in an empty
+      mount and cannot find the socket.
+- [ ] SHA-256. One kind of hash per mount, SHA-1 by default. The messages to the
+      daemon, the ioctl that lists a directory, and the records of what a build
+      used all have a size of 20 bytes built in.
+- [ ] Hash files soon after they are closed, on idle CPUs. Now it all happens
+      when somebody asks for the hash of a directory.
+- [ ] Look for references while hashing, since the file is being read anyway,
+      and keep the result with the blob. A build that uses the output needs to
+      know what else to mount.
+- [ ] Check that content matches its hash. At the moment, whoever can write to
+      `.git/objects` can store anything under any hash.
+- [ ] Fixed timestamps, and trees that really are read-only.
+- [ ] When fetching fails in the middle of a build, say so in a way that the
+      build is tried again, and not recorded as a failure.
+
+### Open questions
+
+- Nix wants a `narHash`, and computing it reads the whole output again. Can it
+  come later, or not at all for these objects?
+- An output that contains its own path has to be rewritten once its hash is
+  known. That is some files and the directories above them.
+- A tree in CASFS comes with the sizes of its entries, which Git does not have
+  in its trees. Where do they come from for a large repository?
+- How long does hashing take at the end of a real build? This has not been
+  measured.
+
+### Conversion
+
+One file at a time, with C and Rust in the same module, and all tests after each
+step on a normal kernel and on one with KASAN and lockdep.
+
+- [x] Hashing, compressed streams, trees, deep trees
+- [x] The cache: stores and scratch files
+- [x] Git objects
+- [ ] The connection to the daemon
+- [ ] Blobs, files, directories, inodes
+- [ ] Recording what a build uses ("tap")
+- [ ] Mounting, sysfs, and the module itself
