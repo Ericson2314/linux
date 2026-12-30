@@ -199,9 +199,9 @@ if the sync at the end can find out what changed.
 
 ## Conversion
 
-This comes before everything else here.
+This came before everything else here, and is done.
 
-One file at a time, with C and Rust in the same module,
+It went one file at a time, with C and Rust in the same module,
 and all tests after each step on a normal kernel and on one with KASAN and lockdep.
 
 - [x] Hashing, compressed streams, trees, deep trees
@@ -210,5 +210,11 @@ and all tests after each step on a normal kernel and on one with KASAN and lockd
 - [x] The connection to the daemon
 - [x] Files, and the index of directories
 - [x] Directories, inodes, and extended attributes
-- [ ] Recording what a build uses ("tap")
-- [ ] Mounting, sysfs, and the module itself
+- [x] Recording what a build uses ("tap")
+- [x] Mounting, sysfs, and the module itself
+
+There is no C left in the module, except in its tests.
+
+One thing that lockdep reports is left:
+`splice` and `mmap` take the same locks in different orders.
+Keeping new files in memory until a sync would fix it, see above.
