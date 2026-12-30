@@ -28,3 +28,9 @@ __rust_helper void rust_helper_mutex_destroy(struct mutex *lock)
 {
 	mutex_destroy(lock);
 }
+
+__rust_helper void rust_helper_mutex_lock_nested(struct mutex *lock,
+						 unsigned int subclass)
+{
+	mutex_lock_nested(lock, subclass);
+}

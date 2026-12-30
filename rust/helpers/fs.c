@@ -102,3 +102,15 @@ __rust_helper void rust_helper_init_sync_kiocb(struct kiocb *kiocb,
 {
 	init_sync_kiocb(kiocb, file);
 }
+
+__rust_helper struct timespec64
+rust_helper_inode_set_mtime_to_ts(struct inode *inode, struct timespec64 ts)
+{
+	return inode_set_mtime_to_ts(inode, ts);
+}
+
+__rust_helper struct timespec64
+rust_helper_inode_set_atime_to_ts(struct inode *inode, struct timespec64 ts)
+{
+	return inode_set_atime_to_ts(inode, ts);
+}
